@@ -76,6 +76,8 @@ func main() {
 		err = runStreams(os.Args[2:])
 	} else if len(os.Args) > 1 && os.Args[1] == "helpers" {
 		err = runHelpers(os.Args[2:])
+	} else if len(os.Args) > 1 && os.Args[1] == "envoy-replay" {
+		err = runEnvoyReplay(os.Args[2:])
 	} else {
 		err = runSnapshots(os.Args[1:])
 	}

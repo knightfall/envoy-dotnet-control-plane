@@ -1,0 +1,84 @@
+{
+  "upstreamCommit": "67c5345367582741334e34ffc66a561b0ce32946",
+  "inputs": {
+    "mode": "delta",
+    "basePort": 9000,
+    "upstreamPort": 8080,
+    "clusters": 2,
+    "httpListeners": 2,
+    "tcpListeners": 1,
+    "versions": [
+      "v1",
+      "v2",
+      "v3"
+    ]
+  },
+  "snapshots": [
+    {
+      "version": "v1",
+      "resources": {
+        "type.googleapis.com/envoy.config.cluster.v3.Cluster": {
+          "cluster-v1-0": "CgxjbHVzdGVyLXYxLTAaHQobMAISFwgDIg8KDQoLeGRzX2NsdXN0ZXI4AUACIgIIBRAD",
+          "cluster-v1-1": "CgxjbHVzdGVyLXYxLTEaHQobMAISFwgDIg8KDQoLeGRzX2NsdXN0ZXI4AUACIgIIBRAD"
+        },
+        "type.googleapis.com/envoy.config.endpoint.v3.ClusterLoadAssignment": {
+          "cluster-v1-0": "CgxjbHVzdGVyLXYxLTASFhIUChIKEAoOEgkxMjcuMC4wLjEYkD8=",
+          "cluster-v1-1": "CgxjbHVzdGVyLXYxLTESFhIUChIKEAoOEgkxMjcuMC4wLjEYkD8="
+        },
+        "type.googleapis.com/envoy.config.listener.v3.Listener": {
+          "listener-0": "CgpsaXN0ZW5lci0wEhAKDhIJMTI3LjAuMC4xGKhGGpgDGpUDChdodHRwX2Nvbm5lY3Rpb25fbWFuYWdlciL5AgpldHlwZS5nb29nbGVhcGlzLmNvbS9lbnZveS5leHRlbnNpb25zLmZpbHRlcnMubmV0d29yay5odHRwX2Nvbm5lY3Rpb25fbWFuYWdlci52My5IdHRwQ29ubmVjdGlvbk1hbmFnZXISjwISBGh0dHAqUwoLaHR0cC1yb3V0ZXIiRApCdHlwZS5nb29nbGVhcGlzLmNvbS9lbnZveS5leHRlbnNpb25zLmZpbHRlcnMuaHR0cC5yb3V0ZXIudjMuUm91dGVyaoMBCg1hY2Nlc3MtbG9nZ2VyInIKU3R5cGUuZ29vZ2xlYXBpcy5jb20vZW52b3kuZXh0ZW5zaW9ucy5hY2Nlc3NfbG9nZ2Vycy5ncnBjLnYzLkh0dHBHcnBjQWNjZXNzTG9nQ29uZmlnEhsKGQoEZWNobxIPCg0KC2Fsc19jbHVzdGVyMAIaLAobMAISFwgDIg8KDQoLeGRzX2NsdXN0ZXI4AUACEg1yb3V0ZS12MS05MDAw",
+          "listener-1": "CgpsaXN0ZW5lci0xEhAKDhIJMTI3LjAuMC4xGKlGGpgDGpUDChdodHRwX2Nvbm5lY3Rpb25fbWFuYWdlciL5AgpldHlwZS5nb29nbGVhcGlzLmNvbS9lbnZveS5leHRlbnNpb25zLmZpbHRlcnMubmV0d29yay5odHRwX2Nvbm5lY3Rpb25fbWFuYWdlci52My5IdHRwQ29ubmVjdGlvbk1hbmFnZXISjwISBGh0dHAqUwoLaHR0cC1yb3V0ZXIiRApCdHlwZS5nb29nbGVhcGlzLmNvbS9lbnZveS5leHRlbnNpb25zLmZpbHRlcnMuaHR0cC5yb3V0ZXIudjMuUm91dGVyaoMBCg1hY2Nlc3MtbG9nZ2VyInIKU3R5cGUuZ29vZ2xlYXBpcy5jb20vZW52b3kuZXh0ZW5zaW9ucy5hY2Nlc3NfbG9nZ2Vycy5ncnBjLnYzLkh0dHBHcnBjQWNjZXNzTG9nQ29uZmlnEhsKGQoEZWNobxIPCg0KC2Fsc19jbHVzdGVyMAIaLAobMAISFwgDIg8KDQoLeGRzX2NsdXN0ZXI4AUACEg1yb3V0ZS12MS05MDAx",
+          "listener-2": "CgpsaXN0ZW5lci0yEhAKDhIJMTI3LjAuMC4xGKpGGnAabgoJdGNwLXByb3h5ImEKSnR5cGUuZ29vZ2xlYXBpcy5jb20vZW52b3kuZXh0ZW5zaW9ucy5maWx0ZXJzLm5ldHdvcmsudGNwX3Byb3h5LnYzLlRjcFByb3h5EhMKA3RjcBIMY2x1c3Rlci12MS0w"
+        },
+        "type.googleapis.com/envoy.config.route.v3.RouteConfiguration": {
+          "route-v1-9000": "Cg1yb3V0ZS12MS05MDAwEikKDXJvdXRlLXYxLTkwMDASASoaFQoDCgEvEg4KDGNsdXN0ZXItdjEtMA==",
+          "route-v1-9001": "Cg1yb3V0ZS12MS05MDAxEikKDXJvdXRlLXYxLTkwMDESASoaFQoDCgEvEg4KDGNsdXN0ZXItdjEtMQ=="
+        }
+      }
+    },
+    {
+      "version": "v2",
+      "resources": {
+        "type.googleapis.com/envoy.config.cluster.v3.Cluster": {
+          "cluster-v2-0": "CgxjbHVzdGVyLXYyLTAaHQobMAISFwgDIg8KDQoLeGRzX2NsdXN0ZXI4AUACIgIIBRAD",
+          "cluster-v2-1": "CgxjbHVzdGVyLXYyLTEaHQobMAISFwgDIg8KDQoLeGRzX2NsdXN0ZXI4AUACIgIIBRAD"
+        },
+        "type.googleapis.com/envoy.config.endpoint.v3.ClusterLoadAssignment": {
+          "cluster-v2-0": "CgxjbHVzdGVyLXYyLTASFhIUChIKEAoOEgkxMjcuMC4wLjEYkD8=",
+          "cluster-v2-1": "CgxjbHVzdGVyLXYyLTESFhIUChIKEAoOEgkxMjcuMC4wLjEYkD8="
+        },
+        "type.googleapis.com/envoy.config.listener.v3.Listener": {
+          "listener-0": "CgpsaXN0ZW5lci0wEhAKDhIJMTI3LjAuMC4xGKhGGpgDGpUDChdodHRwX2Nvbm5lY3Rpb25fbWFuYWdlciL5AgpldHlwZS5nb29nbGVhcGlzLmNvbS9lbnZveS5leHRlbnNpb25zLmZpbHRlcnMubmV0d29yay5odHRwX2Nvbm5lY3Rpb25fbWFuYWdlci52My5IdHRwQ29ubmVjdGlvbk1hbmFnZXISjwISBGh0dHAqUwoLaHR0cC1yb3V0ZXIiRApCdHlwZS5nb29nbGVhcGlzLmNvbS9lbnZveS5leHRlbnNpb25zLmZpbHRlcnMuaHR0cC5yb3V0ZXIudjMuUm91dGVyaoMBCg1hY2Nlc3MtbG9nZ2VyInIKU3R5cGUuZ29vZ2xlYXBpcy5jb20vZW52b3kuZXh0ZW5zaW9ucy5hY2Nlc3NfbG9nZ2Vycy5ncnBjLnYzLkh0dHBHcnBjQWNjZXNzTG9nQ29uZmlnEhsKGQoEZWNobxIPCg0KC2Fsc19jbHVzdGVyMAIaLAobMAISFwgDIg8KDQoLeGRzX2NsdXN0ZXI4AUACEg1yb3V0ZS12Mi05MDAw",
+          "listener-1": "CgpsaXN0ZW5lci0xEhAKDhIJMTI3LjAuMC4xGKlGGpgDGpUDChdodHRwX2Nvbm5lY3Rpb25fbWFuYWdlciL5AgpldHlwZS5nb29nbGVhcGlzLmNvbS9lbnZveS5leHRlbnNpb25zLmZpbHRlcnMubmV0d29yay5odHRwX2Nvbm5lY3Rpb25fbWFuYWdlci52My5IdHRwQ29ubmVjdGlvbk1hbmFnZXISjwISBGh0dHAqUwoLaHR0cC1yb3V0ZXIiRApCdHlwZS5nb29nbGVhcGlzLmNvbS9lbnZveS5leHRlbnNpb25zLmZpbHRlcnMuaHR0cC5yb3V0ZXIudjMuUm91dGVyaoMBCg1hY2Nlc3MtbG9nZ2VyInIKU3R5cGUuZ29vZ2xlYXBpcy5jb20vZW52b3kuZXh0ZW5zaW9ucy5hY2Nlc3NfbG9nZ2Vycy5ncnBjLnYzLkh0dHBHcnBjQWNjZXNzTG9nQ29uZmlnEhsKGQoEZWNobxIPCg0KC2Fsc19jbHVzdGVyMAIaLAobMAISFwgDIg8KDQoLeGRzX2NsdXN0ZXI4AUACEg1yb3V0ZS12Mi05MDAx",
+          "listener-2": "CgpsaXN0ZW5lci0yEhAKDhIJMTI3LjAuMC4xGKpGGnAabgoJdGNwLXByb3h5ImEKSnR5cGUuZ29vZ2xlYXBpcy5jb20vZW52b3kuZXh0ZW5zaW9ucy5maWx0ZXJzLm5ldHdvcmsudGNwX3Byb3h5LnYzLlRjcFByb3h5EhMKA3RjcBIMY2x1c3Rlci12Mi0w"
+        },
+        "type.googleapis.com/envoy.config.route.v3.RouteConfiguration": {
+          "route-v2-9000": "Cg1yb3V0ZS12Mi05MDAwEikKDXJvdXRlLXYyLTkwMDASASoaFQoDCgEvEg4KDGNsdXN0ZXItdjItMA==",
+          "route-v2-9001": "Cg1yb3V0ZS12Mi05MDAxEikKDXJvdXRlLXYyLTkwMDESASoaFQoDCgEvEg4KDGNsdXN0ZXItdjItMQ=="
+        }
+      }
+    },
+    {
+      "version": "v3",
+      "resources": {
+        "type.googleapis.com/envoy.config.cluster.v3.Cluster": {
+          "cluster-v3-0": "CgxjbHVzdGVyLXYzLTAaHQobMAISFwgDIg8KDQoLeGRzX2NsdXN0ZXI4AUACIgIIBRAD",
+          "cluster-v3-1": "CgxjbHVzdGVyLXYzLTEaHQobMAISFwgDIg8KDQoLeGRzX2NsdXN0ZXI4AUACIgIIBRAD"
+        },
+        "type.googleapis.com/envoy.config.endpoint.v3.ClusterLoadAssignment": {
+          "cluster-v3-0": "CgxjbHVzdGVyLXYzLTASFhIUChIKEAoOEgkxMjcuMC4wLjEYkD8=",
+          "cluster-v3-1": "CgxjbHVzdGVyLXYzLTESFhIUChIKEAoOEgkxMjcuMC4wLjEYkD8="
+        },
+        "type.googleapis.com/envoy.config.listener.v3.Listener": {
+          "listener-0": "CgpsaXN0ZW5lci0wEhAKDhIJMTI3LjAuMC4xGKhGGpgDGpUDChdodHRwX2Nvbm5lY3Rpb25fbWFuYWdlciL5AgpldHlwZS5nb29nbGVhcGlzLmNvbS9lbnZveS5leHRlbnNpb25zLmZpbHRlcnMubmV0d29yay5odHRwX2Nvbm5lY3Rpb25fbWFuYWdlci52My5IdHRwQ29ubmVjdGlvbk1hbmFnZXISjwISBGh0dHAqUwoLaHR0cC1yb3V0ZXIiRApCdHlwZS5nb29nbGVhcGlzLmNvbS9lbnZveS5leHRlbnNpb25zLmZpbHRlcnMuaHR0cC5yb3V0ZXIudjMuUm91dGVyaoMBCg1hY2Nlc3MtbG9nZ2VyInIKU3R5cGUuZ29vZ2xlYXBpcy5jb20vZW52b3kuZXh0ZW5zaW9ucy5hY2Nlc3NfbG9nZ2Vycy5ncnBjLnYzLkh0dHBHcnBjQWNjZXNzTG9nQ29uZmlnEhsKGQoEZWNobxIPCg0KC2Fsc19jbHVzdGVyMAIaLAobMAISFwgDIg8KDQoLeGRzX2NsdXN0ZXI4AUACEg1yb3V0ZS12My05MDAw",
+          "listener-1": "CgpsaXN0ZW5lci0xEhAKDhIJMTI3LjAuMC4xGKlGGpgDGpUDChdodHRwX2Nvbm5lY3Rpb25fbWFuYWdlciL5AgpldHlwZS5nb29nbGVhcGlzLmNvbS9lbnZveS5leHRlbnNpb25zLmZpbHRlcnMubmV0d29yay5odHRwX2Nvbm5lY3Rpb25fbWFuYWdlci52My5IdHRwQ29ubmVjdGlvbk1hbmFnZXISjwISBGh0dHAqUwoLaHR0cC1yb3V0ZXIiRApCdHlwZS5nb29nbGVhcGlzLmNvbS9lbnZveS5leHRlbnNpb25zLmZpbHRlcnMuaHR0cC5yb3V0ZXIudjMuUm91dGVyaoMBCg1hY2Nlc3MtbG9nZ2VyInIKU3R5cGUuZ29vZ2xlYXBpcy5jb20vZW52b3kuZXh0ZW5zaW9ucy5hY2Nlc3NfbG9nZ2Vycy5ncnBjLnYzLkh0dHBHcnBjQWNjZXNzTG9nQ29uZmlnEhsKGQoEZWNobxIPCg0KC2Fsc19jbHVzdGVyMAIaLAobMAISFwgDIg8KDQoLeGRzX2NsdXN0ZXI4AUACEg1yb3V0ZS12My05MDAx",
+          "listener-2": "CgpsaXN0ZW5lci0yEhAKDhIJMTI3LjAuMC4xGKpGGnAabgoJdGNwLXByb3h5ImEKSnR5cGUuZ29vZ2xlYXBpcy5jb20vZW52b3kuZXh0ZW5zaW9ucy5maWx0ZXJzLm5ldHdvcmsudGNwX3Byb3h5LnYzLlRjcFByb3h5EhMKA3RjcBIMY2x1c3Rlci12My0w"
+        },
+        "type.googleapis.com/envoy.config.route.v3.RouteConfiguration": {
+          "route-v3-9000": "Cg1yb3V0ZS12My05MDAwEikKDXJvdXRlLXYzLTkwMDASASoaFQoDCgEvEg4KDGNsdXN0ZXItdjMtMA==",
+          "route-v3-9001": "Cg1yb3V0ZS12My05MDAxEikKDXJvdXRlLXYzLTkwMDESASoaFQoDCgEvEg4KDGNsdXN0ZXItdjMtMQ=="
+        }
+      }
+    }
+  ]
+}

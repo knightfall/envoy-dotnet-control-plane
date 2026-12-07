@@ -103,6 +103,17 @@ The SotW tests cover three-version ordered and unordered ADS rollouts across HTT
 
 The Delta tests cover ADS and split streams, isolated route changes, silence after version-only publications, CDS tombstones and reconnect version hashes. They also exercise on-demand VHDS lookup and removal, EDS and RDS unsubscribe and re-subscribe frames with tombstones queued during watch replacement, and caller-supplied TTL heartbeats through expiry and explicit repair. [Delta integration cases](Envoy.ControlPlane.Integration.Tests/Delta/)
 
+The split-Delta replay is one test with three successive publications to the same Kestrel host and Envoy process. The graph comes from the pinned Go reference. Each phase checks ACKed resource names across the split streams, Envoy's active clusters, routes and listener targets, and backend identity through two HTTP listeners and one TCP listener. The test changes only the listener bind addresses to `0.0.0.0` and the EDS socket addresses to the two backend container IPv4 addresses. The bootstrap provides `xds_cluster` for discovery and an empty `als_cluster` for the upstream access log reference. [Fixture provenance and regeneration](resources/UPSTREAM-TESTS.md#split-delta-snapshot-replay)
+
+After binding generation and locked restore, run the focused replay with:
+
+```sh
+dotnet test --project tests/Envoy.ControlPlane.Integration.Tests --configuration Release --no-restore \
+  --filter-class Envoy.ControlPlane.Integration.Tests.Delta.SplitDeltaReplayTests --report-xunit-trx
+```
+
+The live test loads the checked-in fixture. The interop workflow and Docker-free `repository verify` both verify the fixture against deterministic output from pinned Go.
+
 The REST tests verify all four xDS polling paths, protobuf JSON with nested `Any` payloads, `304 Not Modified` convergence, live resource changes and cancellation of an active Envoy poll when Kestrel stops. The MuxCache tests exercise EDS mutations through LinearCache in ADS and split SotW and Delta, and verify CDS removal and Fetch delegation. Envoy 1.40.1 ACKs Delta EDS tombstones and retains its last accepted assignment. Publishing an empty EDS assignment clears the upstream endpoints. [REST cases](Envoy.ControlPlane.Integration.Tests/Rest/) · [MuxCache cases](Envoy.ControlPlane.Integration.Tests/Mux/)
 
 The security tests exercise TLS on the SotW and Delta ADS channels, ASP.NET Core bearer authorization, authenticated node claims, and mTLS client certificate validation. A downstream HTTPS listener receives its certificate through ADS SDS and rotates it while Envoy continues routing traffic. The tests generate their trust roots, certificates, private keys and credentials at runtime. The Envoy 1.40.1 native gRPC bootstrap sets `x-forwarded-proto: https` in its initial metadata so Envoy emits the HTTPS scheme required by Kestrel's HTTP/2 transport check. [Security integration cases](Envoy.ControlPlane.Integration.Tests/Security/)

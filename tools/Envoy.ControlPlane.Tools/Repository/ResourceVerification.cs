@@ -21,7 +21,7 @@ internal static class ResourceVerification
         await BuildProcess.RunAsync("go", ["run", "-mod=readonly", ".", Path.GetFullPath(report), output], directory);
     }
 
-    internal static async Task VerifyGoModulesAsync()
+    internal static async Task<string> VerifyGoModulesAsync()
     {
         const string directory = "tests/resources/GoOracle";
         string revision = JsonNode.Parse(File.ReadAllText("upstream-baseline.json"))!["goControlPlane"]!["commit"]!.GetValue<string>();
@@ -33,6 +33,6 @@ internal static class ResourceVerification
             Require(resolved["Replace"] is null && resolved["Version"]!.GetValue<string>().EndsWith("-" + revision[..12], StringComparison.Ordinal),
                 "Snapshot oracle module differs from the pinned Go baseline: " + module);
         }
-
+        return revision;
     }
 }

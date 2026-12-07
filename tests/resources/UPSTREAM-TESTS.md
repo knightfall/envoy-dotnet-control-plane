@@ -2,6 +2,17 @@
 
 The behavior reference is [envoyproxy/go-control-plane at `67c5345367582741334e34ffc66a561b0ce32946`](https://github.com/envoyproxy/go-control-plane/tree/67c5345367582741334e34ffc66a561b0ce32946). Its tests and reused code are Apache-2.0, Copyright 2018 Envoyproxy Authors. The original [license text](licenses/go-control-plane/LICENSE) is retained here. The source archive/license hashes are also recorded by the repository's existing upstream lock.
 
+## Split Delta snapshot replay
+
+The [Go producer](GoOracle/envoy_replay.go) calls the pinned upstream [`TestSnapshot.Generate()`](https://github.com/envoyproxy/go-control-plane/blob/67c5345367582741334e34ffc66a561b0ce32946/pkg/test/resource/v3/resource.go#L767) with split Delta, versions `v1` through `v3`, two clusters, two HTTP listeners, one TCP listener, base port 9000 and upstream port 8080. It checks upstream snapshot consistency and exports the four resource families as complete protobuf payloads, including nested `Any` values. JSON object keys are sorted by the Go encoder and protobuf encoding is deterministic for this graph.
+
+The [fixture](envoy/split-delta-replay.json) records the generator inputs and contains the upstream payloads verbatim. It preserves the loopback addresses and the `xds_cluster` and `als_cluster` references for the replay harness to handle through test networking and bootstrap. Use the pinned Go toolchain from the source lock and run these commands from the checkout root. Verification regenerates the fixture from the locked modules and compares its bytes with the checked-in copy.
+
+```sh
+dotnet run --project tools/Envoy.ControlPlane.Tools -- envoy replay-fixture generate
+dotnet run --project tools/Envoy.ControlPlane.Tools -- envoy replay-fixture verify
+```
+
 ## Code used directly
 
 The Go comparison imports the actual upstream SotW `NewServer`/`StreamHandler`, subscription implementation and `cache.PassthroughResponse`. The existing [module manifest](GoOracle/go.mod) and [checksums](GoOracle/go.sum) retrieve them at the immutable behavior revision. The repository CLI verifies both root and Envoy module revisions and rejects replacements before comparing results. No server or subscription algorithm is rewritten in the comparison.

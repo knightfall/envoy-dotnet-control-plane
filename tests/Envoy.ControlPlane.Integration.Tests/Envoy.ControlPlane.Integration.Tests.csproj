@@ -18,5 +18,6 @@
     <ProjectReference Include="../../src/Envoy.ControlPlane.Validation/Envoy.ControlPlane.Validation.csproj" />
     <Compile Include="../../examples/Envoy.ControlPlane.Example/ExampleResources.cs" Link="Support/ExampleResources.cs" />
     <None Include="../resources/envoy-images.lock.json" Link="envoy-images.lock.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../resources/envoy/split-delta-replay.json" Link="split-delta-replay.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>
