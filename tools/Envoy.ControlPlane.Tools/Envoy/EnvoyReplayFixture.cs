@@ -12,15 +12,16 @@ internal static class EnvoyReplayFixture
     {
         var sources = JsonNode.Parse(File.ReadAllText("schemas/validation/sources.lock.json"))!;
         string goVersion = sources["corpus"]!["goVersion"]!.GetValue<string>();
-        string version = await BuildProcess.RunAsync("go", ["version"], Oracle);
+        var goEnvironment = new Dictionary<string, string> { ["GOTOOLCHAIN"] = "local" };
+        string version = await BuildProcess.RunAsync("go", ["version"], Oracle, goEnvironment);
         Require(version.StartsWith("go version go" + goVersion + " ", StringComparison.Ordinal),
             "Envoy replay fixture requires Go " + goVersion + ". Detected: " + version.Trim());
-        string revision = await ResourceVerification.VerifyGoModulesAsync();
+        string revision = await ResourceVerification.VerifyGoModulesAsync(goEnvironment);
 
         string candidate = Path.GetTempFileName();
         try
         {
-            await BuildProcess.RunAsync("go", ["run", "-mod=readonly", ".", "envoy-replay", revision, candidate], Oracle);
+            await BuildProcess.RunAsync("go", ["run", "-mod=readonly", ".", "envoy-replay", revision, candidate], Oracle, goEnvironment);
             byte[] actual = await File.ReadAllBytesAsync(candidate);
             if (generate)
             {

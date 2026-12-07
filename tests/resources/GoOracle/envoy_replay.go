@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -34,6 +35,9 @@ type envoyReplaySnapshot struct {
 func runEnvoyReplay(args []string) error {
 	if len(args) != 2 {
 		return fmt.Errorf("usage: resource-oracle envoy-replay <upstream-commit> <output-json>")
+	}
+	if commit, err := hex.DecodeString(args[0]); err != nil || len(commit) != 20 {
+		return fmt.Errorf("upstream-commit must be a 40-digit hexadecimal Git commit")
 	}
 	inputs := envoyReplayInputs{
 		Mode:          testresource.Delta,
@@ -73,6 +77,12 @@ func generateEnvoyReplaySnapshot(inputs envoyReplayInputs, version string) (envo
 	result := envoyReplaySnapshot{Version: version, Resources: make(map[string]map[string][]byte)}
 	if err := snapshot.Consistent(); err != nil {
 		return result, err
+	}
+	for _, typeURL := range []string{resource.ScopedRouteType, resource.VirtualHostType,
+		resource.RuntimeType, resource.SecretType, resource.ExtensionConfigType} {
+		if len(snapshot.GetResources(typeURL)) != 0 {
+			return result, fmt.Errorf("%s: expected an empty optional resource family", typeURL)
+		}
 	}
 	for _, family := range []struct {
 		typeURL string

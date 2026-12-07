@@ -66,6 +66,8 @@ dotnet run --project tools/Envoy.ControlPlane.Tools -- repository verify
 
 `repository verify` checks solution registration, verifies pinned validation inputs, performs locked solution restore/build/test, compares the declared validation, resource/helper, SotW/Delta cache/subscription/stream, Linear/Mux, heartbeat, Fetch/gateway, ADS-client and conversion corpora with pinned Go implementations, and packs all five runtime packages with symbols. It inspects readmes, licenses, assemblies, XML documentation where supplied, and separate portable-symbol packages. The source-built evaluator retains upstream's existing XML-documentation limitation.
 
+The Docker-free run also checks the split-Delta replay fixture against output from the pinned Go generator.
+
 The command runs the full Protocol, Validation, Core and Hosting suites against fresh NuGet packages, then runs the Core and ASP.NET consumers under [tests/consumers/](../tests/consumers/README.md). Each consumer restores into a separate empty NuGet cache. Core's exact package graph excludes hosting and evaluator dependencies; ASP.NET adds its shared framework and Core dependency without an evaluator. Core consumers exercise resource snapshots, explicit consistency and Delta version construction. The full Core suite also verifies one-shot watches and custom contracts. The complete selected root surface, including SotW/Delta, Fetch, Linear/Mux and caller-owned SotW heartbeat scheduling, is implemented. Released packages use the `Knightfall.Envoy.ControlPlane` prefix while retaining assembly names. See the [root compatibility report](../docs/compatibility/root-1.0.md) for scope and proxy limits and the [T26 report](../docs/plan/T26-VALIDATION-CONFORMANCE.md) for optional validation coverage.
 
 All six maintained suites are registered in the solution. `repository verify` restores and builds the complete solution with locked dependencies, then uses native MTP to run each declared test project that does not require Docker. Reports and consumer locks are under Protocol's `obj/upstream/results/`; packages and `.snupkg` files remain under its `bin/packages/`. This is local candidate packaging, not a NuGet publishing command.
@@ -177,6 +179,8 @@ dotnet test --project tests/Envoy.ControlPlane.Integration.Tests --configuration
 ```
 
 The Envoy CI matrix runs both entry points and uploads the xUnit TRX alongside the existing probe reports. See the [test guide](../tests/README.md#live-envoy-integration-tests) for the topology and diagnostics.
+
+Run `envoy replay-fixture verify` to regenerate the split-Delta fixture in a temporary file and compare it with the checked-in copy. Use `envoy replay-fixture generate` to write a new copy for review. Both commands run through the repository CLI and require the Go version from the source lock on `PATH`. They do not need Docker or generated .NET bindings. [Fixture provenance and commands](../tests/resources/UPSTREAM-TESTS.md#split-delta-snapshot-replay)
 
 The binding tool lock includes the official Buf 1.75.0 Linux arm64 executable for the native arm64 released-Envoy CI runner. Existing macOS/Windows/Linux x64 entries and output fingerprints are unchanged. A missing platform entry fails before generation; a downloaded or cached executable must match its locked checksum and version.
 

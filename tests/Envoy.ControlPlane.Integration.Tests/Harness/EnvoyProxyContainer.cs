@@ -233,7 +233,8 @@ internal sealed class EnvoyProxyContainer : IAsyncDisposable
             """;
     }
 
-    internal static string RenderSplitBootstrap(string nodeId, int managementPort, bool delta = false, string managementCluster = "xds") =>
+    internal static string RenderSplitBootstrap(string nodeId, int managementPort, bool delta = false,
+        string managementCluster = "xds", string extraClusters = "") =>
         RenderBootstrap(nodeId, managementPort, $$"""
             dynamic_resources:
               cds_config: &grpc_source
@@ -245,7 +246,7 @@ internal sealed class EnvoyProxyContainer : IAsyncDisposable
                   grpc_services:
                   - envoy_grpc: { cluster_name: {{managementCluster}} }
               lds_config: *grpc_source
-            """, managementCluster: managementCluster);
+            """, managementCluster: managementCluster, extraClusters: extraClusters);
 
     internal static string RenderRestBootstrap(string nodeId, int managementPort) =>
         RenderBootstrap(nodeId, managementPort, string.Create(CultureInfo.InvariantCulture, $$"""
@@ -263,7 +264,7 @@ internal sealed class EnvoyProxyContainer : IAsyncDisposable
 
     private static string RenderBootstrap(string nodeId, int managementPort, string dynamicResources, bool rest = false,
         string transportSocket = "", string nodeCluster = "integration", string managementHost = ManagementHostname,
-        string managementCluster = "xds")
+        string managementCluster = "xds", string extraClusters = "")
     {
         if (rest)
         {
@@ -296,6 +297,7 @@ internal sealed class EnvoyProxyContainer : IAsyncDisposable
                     - endpoint:
                         address:
                           socket_address: { address: {{JsonSerializer.Serialize(managementHost)}}, port_value: {{managementPort}} }
+            {{extraClusters}}
             """);
     }
 }

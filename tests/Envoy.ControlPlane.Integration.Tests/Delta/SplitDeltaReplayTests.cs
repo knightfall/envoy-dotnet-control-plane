@@ -35,8 +35,7 @@ public sealed class SplitDeltaReplayTests(ITestOutputHelper output)
 
             // The upstream HTTP listeners reference ALS. The empty cluster preserves
             // that bootstrap dependency without starting an access log collector.
-            string bootstrap = EnvoyProxyContainer.RenderSplitBootstrap(scenario.NodeId, scenario.Host.GrpcPort,
-                delta: true, managementCluster: "xds_cluster") + "\n" + """
+            const string accessLogCluster = """
                   - name: als_cluster
                     type: STATIC
                     connect_timeout: 1s
@@ -45,6 +44,8 @@ public sealed class SplitDeltaReplayTests(ITestOutputHelper output)
                         "@type": type.googleapis.com/envoy.extensions.upstreams.http.v3.HttpProtocolOptions
                         explicit_http_config: { http2_protocol_options: {} }
                 """;
+            string bootstrap = EnvoyProxyContainer.RenderSplitBootstrap(scenario.NodeId, scenario.Host.GrpcPort,
+                delta: true, managementCluster: "xds_cluster", extraClusters: accessLogCluster);
             await using var proxy = scenario.Proxy(bootstrap, [FirstHttpPort, SecondHttpPort, TcpPort], listenerDrainSeconds: 1);
             await proxy.RunWithDiagnosticsAsync(output, async () =>
             {
