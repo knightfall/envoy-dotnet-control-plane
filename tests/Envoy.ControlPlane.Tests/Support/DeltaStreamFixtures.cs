@@ -104,9 +104,10 @@ internal sealed class DeltaHarness : IAsyncDisposable
     internal CancellationTokenSource Cancellation { get; } = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
     internal Func<DeltaDiscoveryResponse, CancellationToken, ValueTask>? Sending { get; set; }
     internal Task Running { get; private set; } = Task.CompletedTask;
-    internal void Start(string typeUrl = "type/A", DeltaOptions? options = null, object? state = null, CancellationTokenSource? host = null)
+    internal void Start(string typeUrl = "type/A", DeltaOptions? options = null, object? state = null,
+        CancellationTokenSource? host = null, IConfigWatcher? cache = null)
     {
-        var server = new DeltaServer(Watcher, Callbacks, options, host?.Token ?? default);
+        var server = new DeltaServer(cache ?? Watcher, Callbacks, options, host?.Token ?? default);
         Running = server.StreamAsync(Input, SendAsync, typeUrl, new ResponseContext(Cancellation.Token, state));
     }
     private async ValueTask SendAsync(DeltaDiscoveryResponse response, CancellationToken token)

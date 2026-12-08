@@ -63,7 +63,10 @@ internal sealed class DeltaSession(IConfigWatcher cache, IDeltaCallbacks? callba
         while (!cancellationToken.IsCancellationRequested)
         {
             responseReady ??= responses.Reader.WaitToReadAsync(cancellationToken).AsTask();
-            await Task.WhenAny(canceled, receive!, responseReady);
+            if (!receive!.IsCompleted && !responseReady.IsCompleted)
+            {
+                await Task.WhenAny(canceled, receive, responseReady);
+            }
             if (cancellationToken.IsCancellationRequested)
             {
                 return;
@@ -150,7 +153,9 @@ internal sealed class DeltaSession(IConfigWatcher cache, IDeltaCallbacks? callba
             current.LaterRequestVersions = versionBudget;
         }
         ValidateSubscriptionBudget();
-        current.Registration = cache.CreateDeltaWatch(request, current.Subscription, responses.Writer)
+        current.Registration = (cache is SnapshotCache snapshot
+            ? snapshot.CreateDeltaWatch(request, current.Subscription, responses.Writer, streamWriter: true)
+            : cache.CreateDeltaWatch(request, current.Subscription, responses.Writer))
             ?? throw new DeltaProtocolException(DeltaProtocolError.Unavailable, "missing resource watch");
     }
 
@@ -209,16 +214,18 @@ internal sealed class DeltaSession(IConfigWatcher cache, IDeltaCallbacks? callba
         {
             throw new InvalidOperationException("No current watch for " + request.TypeUrl);
         }
-        var materialized = response.GetDeltaDiscoveryResponse() ?? throw new InvalidOperationException("Missing Delta response");
-        // Custom caches may retain the envelope; each send owns its mutable metadata.
-        var outgoing = materialized.Clone();
+        // Only the built-in cache guarantees that a raw response is private to this delivery.
+        var outgoing = cache is SnapshotCache && response is RawDeltaResponse raw
+            ? raw.BuildFreshResponse()
+            : response.GetDeltaDiscoveryResponse()?.Clone() ?? throw new InvalidOperationException("Missing Delta response");
         outgoing.Nonce = (++nonce).ToString(CultureInfo.InvariantCulture);
         if (callbacks is not null)
         {
             await callbacks.OnStreamResponseAsync(streamId, request, outgoing, cancellationToken);
         }
         await send(outgoing, cancellationToken);
-        current.Subscription.SetReturnedResourcesFromResponse(response.ReturnedResources);
+        current.Subscription.SetReturnedResourcesFromResponse(response.ReturnedResources,
+            cache is SnapshotCache && response is RawDeltaResponse { OrderedSnapshotVersions: true });
         current.InitialVersions = default;
         current.LaterRequestVersions = default;
     }

@@ -9,28 +9,38 @@ namespace Envoy.ControlPlane.Cache;
 
 internal sealed class RawSotwResponse : ISotwResponse
 {
-    private readonly Lazy<DiscoveryResponse> materialized;
+    private readonly IReadOnlyList<ResourceEntry> resources;
+    private readonly bool heartbeat;
+    private readonly SnapshotSotwPayloads? payloads;
+    private Lazy<DiscoveryResponse>? materialized;
 
     internal RawSotwResponse(DiscoveryRequest request, string version, IReadOnlyList<ResourceEntry> resources,
         IReadOnlyDictionary<string, string> returned, ResponseContext context, bool heartbeat = false,
-        SnapshotSotwPayloads? payloads = null)
+        SnapshotSotwPayloads? payloads = null, IReadOnlySet<string>? exactSubscription = null)
     {
         Request = request;
         ResponseVersion = version;
         ReturnedResources = returned;
         Context = context;
-        materialized = new Lazy<DiscoveryResponse>(() => Build(resources, heartbeat, payloads));
+        this.resources = resources;
+        this.heartbeat = heartbeat;
+        this.payloads = payloads;
+        ExactSubscription = exactSubscription;
     }
 
     public DiscoveryRequest Request { get; }
     public string ResponseVersion { get; }
     public IReadOnlyDictionary<string, string> ReturnedResources { get; }
     public ResponseContext Context { get; }
-    public DiscoveryResponse GetDiscoveryResponse() => materialized.Value;
+    internal IReadOnlySet<string>? ExactSubscription { get; }
+    public DiscoveryResponse GetDiscoveryResponse() =>
+        (Volatile.Read(ref materialized) ?? LazyInitializer.EnsureInitialized(ref materialized,
+            () => new Lazy<DiscoveryResponse>(BuildFreshResponse))).Value;
 
-    private DiscoveryResponse Build(IReadOnlyList<ResourceEntry> resources, bool heartbeat, SnapshotSotwPayloads? payloads)
+    internal DiscoveryResponse BuildFreshResponse()
     {
         var response = new DiscoveryResponse { TypeUrl = Request.TypeUrl, VersionInfo = ResponseVersion };
+        response.Resources.Capacity = resources.Count;
         foreach (var entry in resources)
         {
             Any payload;

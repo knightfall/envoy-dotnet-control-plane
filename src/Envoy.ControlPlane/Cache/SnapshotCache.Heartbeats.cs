@@ -78,12 +78,22 @@ public sealed partial class SnapshotCache
 
     private string[] GetHeartbeatNodes()
     {
-        lock (gate)
+        var keys = new List<string>();
+        foreach (string nodeId in GetStatusKeys())
         {
-            return status.Where(pair => pair.Value.Watches.Count > 0 && snapshots.ContainsKey(pair.Key))
-                .Select(pair => pair.Key)
-                .ToArray();
+            if (!nodes.TryGetValue(nodeId, out var node))
+            {
+                continue;
+            }
+            lock (node.Gate)
+            {
+                if (node.Snapshot is not null && node.Status is { Watches.Count: > 0 })
+                {
+                    keys.Add(nodeId);
+                }
+            }
         }
+        return keys.ToArray();
     }
 
     private async Task SendNodeHeartbeatsAsync(string nodeId, ResponseContext context, CancellationToken cancellationToken,
@@ -92,23 +102,23 @@ public sealed partial class SnapshotCache
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var publication = await EnterPublicationAsync(nodeId, cancellationToken);
+            var node = await EnterPublicationAsync(nodeId, cancellationToken);
             try
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var deliveries = new List<Func<Task<bool>>>();
+                var deliveries = new SelectedDeliveries();
                 Exception? failure = null;
                 try
                 {
-                    lock (gate)
+                    using (EnterSelection(node))
                     {
-                        if (snapshots.TryGetValue(nodeId, out var snapshot) && status.TryGetValue(nodeId, out var info))
+                        if (node.Snapshot is { } snapshot && node.Status is { } info)
                         {
                             foreach (var watch in info.Watches.Values.ToArray())
                             {
                                 if (CreateHeartbeat(snapshot, watch, context) is { } response)
                                 {
-                                    deliveries.Add(() => watch.Registration.DeliverAsync(response, cancellationToken));
+                                    deliveries.Add(new SelectedDelivery(response, watch.Registration, null));
                                 }
                             }
                         }
@@ -118,11 +128,11 @@ public sealed partial class SnapshotCache
                 {
                     failure = error;
                 }
-                await DeliverSelectedAsync(deliveries, failure);
+                await DeliverSelectedAsync(deliveries, cancellationToken, failure);
             }
             finally
             {
-                ExitPublication(nodeId, publication);
+                ExitPublication(node);
             }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)

@@ -11,7 +11,7 @@ namespace Envoy.ControlPlane.Cache;
 /// <remarks>Keep mutation input collections stable until their asynchronous publication completes; retained messages remain stable until replaced.</remarks>
 public sealed partial class LinearCache : IConfigWatcher, IConfigFetcher
 {
-    private readonly object gate = new();
+    private readonly Lock gate = new();
     private readonly SemaphoreSlim publication = new(1, 1);
     private readonly Dictionary<string, LinearResource> resources = new(StringComparer.Ordinal);
     private readonly string typeUrl;

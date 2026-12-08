@@ -9,29 +9,39 @@ namespace Envoy.ControlPlane.Cache;
 
 internal sealed class RawDeltaResponse : IDeltaResponse
 {
-    private readonly Lazy<DeltaDiscoveryResponse> materialized;
+    private readonly IReadOnlyCollection<KeyValuePair<string, ResourceEntry>> resources;
+    private readonly IReadOnlyList<string> removed;
+    private readonly SnapshotDeltaResources? prepared;
+    private Lazy<DeltaDiscoveryResponse>? materialized;
 
     internal RawDeltaResponse(DeltaDiscoveryRequest request, string version,
-        IReadOnlyDictionary<string, ResourceEntry> resources, IReadOnlyList<string> removed,
-        IReadOnlyDictionary<string, string> returned, ResponseContext context, SnapshotDeltaResources? prepared)
+        IReadOnlyCollection<KeyValuePair<string, ResourceEntry>> resources, IReadOnlyList<string> removed,
+        IReadOnlyDictionary<string, string> returned, ResponseContext context, SnapshotDeltaResources? prepared,
+        bool orderedSnapshotVersions = false)
     {
         Request = request;
         ResponseVersion = version;
         ReturnedResources = returned;
         Context = context;
-        materialized = new Lazy<DeltaDiscoveryResponse>(() => Build(resources, removed, prepared));
+        this.resources = resources;
+        this.removed = removed;
+        this.prepared = prepared;
+        OrderedSnapshotVersions = orderedSnapshotVersions;
     }
 
     public DeltaDiscoveryRequest Request { get; }
     public string ResponseVersion { get; }
     public IReadOnlyDictionary<string, string> ReturnedResources { get; }
     public ResponseContext Context { get; }
-    public DeltaDiscoveryResponse GetDeltaDiscoveryResponse() => materialized.Value;
+    internal bool OrderedSnapshotVersions { get; }
+    public DeltaDiscoveryResponse GetDeltaDiscoveryResponse() =>
+        (Volatile.Read(ref materialized) ?? LazyInitializer.EnsureInitialized(ref materialized,
+            () => new Lazy<DeltaDiscoveryResponse>(BuildFreshResponse))).Value;
 
-    private DeltaDiscoveryResponse Build(IReadOnlyDictionary<string, ResourceEntry> resources, IReadOnlyList<string> removed,
-        SnapshotDeltaResources? prepared)
+    internal DeltaDiscoveryResponse BuildFreshResponse()
     {
         var response = new DeltaDiscoveryResponse { TypeUrl = Request.TypeUrl, SystemVersionInfo = ResponseVersion };
+        response.Resources.Capacity = resources.Count;
         foreach (var (name, entry) in resources)
         {
             var payload = prepared?.GetPayload(name) ?? ResourceSerialization.SerializeByteString(entry.Resource);

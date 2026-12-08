@@ -12,6 +12,8 @@ public sealed class SotwSubscription : ISubscription
     private HashSet<string> subscribedPrefixes = new(StringComparer.Ordinal);
     private IReadOnlyDictionary<string, string> returnedResources = new Dictionary<string, string>(StringComparer.Ordinal);
 
+    internal bool ReturnedNamesValidated { get; private set; }
+
     /// <summary>Creates the initial subscription, including legacy empty-as-wildcard behavior.</summary>
     /// <param name="subscribed">The initial full resource-name list; null is an empty request.</param>
     /// <param name="allowLegacyWildcard">Whether initial empty requests subscribe to all resources.</param>
@@ -40,7 +42,10 @@ public sealed class SotwSubscription : ISubscription
     {
         if (subscribed is IReadOnlyList<string> currentNames && HasSameNames(currentNames))
         {
-            PruneReturnedResources();
+            if (!ReturnedNamesValidated)
+            {
+                PruneReturnedResources();
+            }
             return;
         }
 
@@ -98,6 +103,7 @@ public sealed class SotwSubscription : ISubscription
 
     private void PruneReturnedResources()
     {
+        ReturnedNamesValidated = returnedResources is SnapshotResourceVersions;
         if (IsWildcard)
         {
             return;
@@ -123,6 +129,7 @@ public sealed class SotwSubscription : ISubscription
             writable.Remove(name);
         }
         returnedResources = writable;
+        ReturnedNamesValidated = false;
     }
 
     /// <summary>Copies returned metadata into the stream's mutable bookkeeping.</summary>
@@ -130,13 +137,15 @@ public sealed class SotwSubscription : ISubscription
     public void SetReturnedResources(IReadOnlyDictionary<string, string> resourceVersions)
     {
         returnedResources = new Dictionary<string, string>(resourceVersions, StringComparer.Ordinal);
+        ReturnedNamesValidated = false;
     }
 
-    internal void SetReturnedResourcesFromResponse(IReadOnlyDictionary<string, string> resourceVersions)
+    internal void SetReturnedResourcesFromResponse(IReadOnlyDictionary<string, string> resourceVersions, bool namesValidated = false)
     {
         if (resourceVersions is SnapshotResourceVersions owned)
         {
             returnedResources = owned;
+            ReturnedNamesValidated = namesValidated;
         }
         else
         {
@@ -148,7 +157,7 @@ public sealed class SotwSubscription : ISubscription
     /// <param name="response">The possibly superseded SotW response.</param>
     public bool MatchesResponse(ISotwResponse response)
     {
-        if (IsWildcard)
+        if (IsWildcard || (response is RawSotwResponse raw && ReferenceEquals(raw.ExactSubscription, subscribedResources)))
         {
             return true;
         }

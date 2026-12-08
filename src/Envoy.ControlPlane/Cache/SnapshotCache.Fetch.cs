@@ -15,9 +15,13 @@ public sealed partial class SnapshotCache
     {
         ArgumentNullException.ThrowIfNull(request);
         string nodeId = nodeHasher.Hash(request.Node);
-        lock (gate)
+        if (!nodes.TryGetValue(nodeId, out var node))
         {
-            if (!snapshots.TryGetValue(nodeId, out var snapshot))
+            throw new KeyNotFoundException("Missing snapshot for node " + nodeId);
+        }
+        using (EnterSelection(node))
+        {
+            if (node.Snapshot is not { } snapshot)
             {
                 throw new KeyNotFoundException("Missing snapshot for node " + nodeId);
             }
