@@ -101,6 +101,125 @@ public sealed class DeltaCacheTests
     }
 
     [Fact]
+    public async Task NamedSelection_PreservesResponseAndRemovalOrderWhenSnapshotOrderDiffers()
+    {
+        var cache = new SnapshotCache();
+        var snapshot = Routes("v1", new RouteConfiguration { Name = "a" }, new RouteConfiguration { Name = "b" });
+        await cache.SetSnapshotAsync("node", snapshot);
+        var subscription = new DeltaSubscription(["b", "a"]);
+
+        using var firstWatch = cache.CreateDeltaWatch(DeltaRequest(), subscription);
+        var first = await firstWatch.Completion;
+        Assert.Equal(["b", "a"], first.GetDeltaDiscoveryResponse().Resources.Select(resource => resource.Name));
+        subscription.SetReturnedResources(first.ReturnedResources);
+
+        using var removalWatch = cache.CreateDeltaWatch(DeltaRequest("accepted"), subscription);
+        Assert.False(removalWatch.Completion.IsCompleted);
+        await cache.SetSnapshotAsync("node", Routes("v2"));
+        var removed = await removalWatch.Completion;
+        Assert.Equal(["b", "a"], removed.GetDeltaDiscoveryResponse().RemovedResources);
+        Assert.Empty(removed.ReturnedResources);
+    }
+
+    [Fact]
+    public async Task NamedSelection_ReusesCompleteVersionMapsAcrossClients()
+    {
+        var cache = new SnapshotCache();
+        var firstSnapshot = Routes("v1", new RouteConfiguration { Name = "a" }, new RouteConfiguration { Name = "b" });
+        await cache.SetSnapshotAsync("node", firstSnapshot);
+        var subscription = new DeltaSubscription(["a", "b"]);
+        using var initial = cache.CreateDeltaWatch(DeltaRequest(), subscription);
+        var first = await initial.Completion;
+        Assert.Same(firstSnapshot.GetVersionMap(ResourceTypeUrls.Route), first.ReturnedResources);
+
+        await cache.SetSnapshotAsync("peer", firstSnapshot);
+        var peerRequest = DeltaRequest();
+        peerRequest.Node.Id = "peer";
+        using var peerWatch = cache.CreateDeltaWatch(peerRequest, new DeltaSubscription(["a", "b"]));
+        Assert.Same(first.ReturnedResources, (await peerWatch.Completion).ReturnedResources);
+        subscription.SetReturnedResources(first.ReturnedResources);
+
+        using var update = cache.CreateDeltaWatch(DeltaRequest("accepted"), subscription);
+        var secondSnapshot = Routes("v2", new RouteConfiguration { Name = "a", IgnorePortInHostMatching = true },
+            new RouteConfiguration { Name = "b" });
+        await cache.SetSnapshotAsync("node", secondSnapshot);
+        var second = await update.Completion;
+        Assert.Same(secondSnapshot.GetVersionMap(ResourceTypeUrls.Route), second.ReturnedResources);
+        Assert.Equal("a", Assert.Single(second.GetDeltaDiscoveryResponse().Resources).Name);
+        Assert.NotEqual(first.ReturnedResources["a"], second.ReturnedResources["a"]);
+        Assert.Equal(first.ReturnedResources["b"], second.ReturnedResources["b"]);
+    }
+
+    [Fact]
+    public async Task SharedSnapshotDiff_PreservesNamedWireOrderAndExplicitResends()
+    {
+        var cache = new SnapshotCache();
+        var firstSnapshot = Routes("v1", new RouteConfiguration { Name = "a" }, new RouteConfiguration { Name = "b" });
+        await cache.SetSnapshotAsync("node", firstSnapshot);
+        await cache.SetSnapshotAsync("peer", firstSnapshot);
+        await using var full = new DeltaHarness();
+        await using var reversed = new DeltaHarness();
+        full.Start(ResourceTypeUrls.Route, cache: cache);
+        reversed.Start(ResourceTypeUrls.Route, cache: cache);
+        full.Input.Push(CreateRequest("node", ["a", "b"]));
+        reversed.Input.Push(CreateRequest("peer", ["b", "a"]));
+        var first = await full.NextResponse();
+        var peerFirst = await reversed.NextResponse();
+        Assert.Equal(["a", "b"], first.Resources.Select(resource => resource.Name));
+        Assert.Equal(["b", "a"], peerFirst.Resources.Select(resource => resource.Name));
+
+        full.Input.Push(CreateRequest("node", ["b"], first.Nonce));
+        var unchangedResend = await full.NextResponse();
+        Assert.Equal("v1", unchangedResend.SystemVersionInfo);
+        Assert.Equal("b", Assert.Single(unchangedResend.Resources).Name);
+
+        full.Input.Push(CreateRequest("node", [], unchangedResend.Nonce));
+        reversed.Input.Push(CreateRequest("peer", [], peerFirst.Nonce));
+        var second = Routes("v2", new RouteConfiguration { Name = "b", IgnorePortInHostMatching = true },
+            new RouteConfiguration { Name = "a", IgnorePortInHostMatching = true });
+        await cache.SetSnapshotAsync("node", second);
+        await cache.SetSnapshotAsync("peer", second);
+        var fullUpdate = await full.NextResponse();
+        var peerUpdate = await reversed.NextResponse();
+        Assert.Equal("v2", fullUpdate.SystemVersionInfo);
+        Assert.Equal("v2", peerUpdate.SystemVersionInfo);
+        Assert.Equal(["a", "b"], fullUpdate.Resources.Select(resource => resource.Name));
+        Assert.Equal(["b", "a"], peerUpdate.Resources.Select(resource => resource.Name));
+
+        full.Input.Push(CreateRequest("node", ["b"], fullUpdate.Nonce));
+        Assert.Equal("b", Assert.Single((await full.NextResponse()).Resources).Name);
+        await full.Finish();
+        await reversed.Finish();
+
+        static DeltaDiscoveryRequest CreateRequest(string nodeId, string[] names, string nonce = "")
+        {
+            var request = DeltaRequest(nonce);
+            request.Node.Id = nodeId;
+            request.ResourceNamesSubscribe.Add(names);
+            return request;
+        }
+    }
+
+    [Fact]
+    public async Task NamedSelection_ExplicitSubsetRetainsOnlySelectedVersions()
+    {
+        var cache = new SnapshotCache();
+        var snapshot = Routes("v1", new RouteConfiguration { Name = "a" }, new RouteConfiguration { Name = "b" });
+        snapshot.ConstructVersionMap();
+        var initial = snapshot.GetVersionMap(ResourceTypeUrls.Route)!;
+        await cache.SetSnapshotAsync("node", snapshot);
+        var subscription = new DeltaSubscription(["b"], initialResourceVersions: initial);
+
+        using var watch = cache.CreateDeltaWatch(DeltaRequest("accepted"), subscription);
+        var response = await watch.Completion;
+        Assert.Empty(response.GetDeltaDiscoveryResponse().Resources);
+        Assert.Equal("a", Assert.Single(response.GetDeltaDiscoveryResponse().RemovedResources));
+        var retained = Assert.Single(response.ReturnedResources);
+        Assert.Equal("b", retained.Key);
+        Assert.Equal(initial["b"], retained.Value);
+    }
+
+    [Fact]
     public async Task NamedSelection_NormalizesCustomReturnedNamesBeforeComparing()
     {
         var cache = new SnapshotCache();

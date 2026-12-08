@@ -17,6 +17,8 @@ public sealed class DeltaSubscription : ISubscription
     private long subscriptionCharacters;
     private long wildcardResetCharacters;
 
+    internal bool HasOrderedSnapshotVersions { get; private set; }
+
     internal long RetainedEntryCount => (long)subscribedResources.Count + subscribedPrefixes.Count + (pendingWildcardResets?.Count ?? 0);
     internal long RetainedCharacters => subscriptionCharacters + wildcardResetCharacters;
 
@@ -67,6 +69,10 @@ public sealed class DeltaSubscription : ISubscription
             allowLegacyWildcard = false;
         }
 
+        if (subscribed is { Count: > 0 } || unsubscribed is { Count: > 0 })
+        {
+            HasOrderedSnapshotVersions = false;
+        }
         foreach (string name in subscribed ?? [])
         {
             if (name == "*")
@@ -138,15 +144,17 @@ public sealed class DeltaSubscription : ISubscription
     /// <param name="resourceVersions">Resource versions from the delivered response.</param>
     public void SetReturnedResources(IReadOnlyDictionary<string, string> resourceVersions)
     {
+        HasOrderedSnapshotVersions = false;
         returnedResources = new Dictionary<string, string>(resourceVersions, StringComparer.Ordinal);
         ClearPendingChanges();
     }
 
-    internal void SetReturnedResourcesFromResponse(IReadOnlyDictionary<string, string> resourceVersions)
+    internal void SetReturnedResourcesFromResponse(IReadOnlyDictionary<string, string> resourceVersions, bool orderedSnapshotVersions = false)
     {
         if (resourceVersions is SnapshotResourceVersions versions)
         {
             returnedResources = versions;
+            HasOrderedSnapshotVersions = orderedSnapshotVersions;
             ClearPendingChanges();
         }
         else

@@ -1,5 +1,6 @@
 using System.Collections.Frozen;
 using Envoy.ControlPlane.Resources;
+using Envoy.ControlPlane.Streams;
 using Envoy.Service.Discovery.V3;
 
 namespace Envoy.ControlPlane.Cache;
@@ -12,6 +13,29 @@ internal static class SotwResponseSelection
         var resources = snapshot.GetResourcesAndTtl(request.TypeUrl) ?? FrozenDictionary<string, ResourceEntry>.Empty;
         var subscribed = subscription.SubscribedResources;
         var known = subscription.ReturnedResources;
+        var builtIn = snapshot as Snapshot;
+        if (builtIn?.GetCollection(request.TypeUrl) is { } collection && subscription is SotwSubscription sotw)
+        {
+            bool wildcardOnly = sotw.IsWildcard && subscribed.Count == 0;
+            if (wildcardOnly || (!sotw.IsWildcard && sotw.SubscribedPrefixes.Count == 0 && subscribed.Count == resources.Count))
+            {
+                var shared = collection.GetSotwSelection();
+                if (collection.Version == request.VersionInfo)
+                {
+                    if (ReferenceEquals(known, shared.Versions) && (wildcardOnly || sotw.ReturnedNamesValidated))
+                    {
+                        return (null, false);
+                    }
+                }
+                // Exact selections follow request name order. Reuse the array only when that order agrees.
+                else if (wildcardOnly || subscribed.SequenceEqual(shared.Versions.Keys, StringComparer.Ordinal))
+                {
+                    return (new RawSotwResponse(request, collection.Version, shared.Entries, shared.Versions, context,
+                        payloads: builtIn.GetSotwPayloads(), exactSubscription: subscribed), false);
+                }
+            }
+        }
+
         if (ads && !subscription.IsWildcard)
         {
             foreach (string name in resources.Keys)
@@ -109,6 +133,6 @@ internal static class SotwResponseSelection
             }
         }
         return (new RawSotwResponse(request, version, selected, new SnapshotResourceVersions(returned), context,
-            payloads: (snapshot as Snapshot)?.GetSotwPayloads()), false);
+            payloads: builtIn?.GetSotwPayloads()), false);
     }
 }

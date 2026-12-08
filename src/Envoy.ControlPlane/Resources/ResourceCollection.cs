@@ -5,6 +5,8 @@ namespace Envoy.ControlPlane.Resources;
 /// <summary>A versioned name index retaining the original messages and TTLs.</summary>
 public sealed class ResourceCollection
 {
+    private Selection? selection;
+
     /// <summary>Creates a resource index; the last duplicate name wins.</summary>
     /// <param name="version">The opaque collection version.</param>
     /// <param name="resources">The retained messages and TTLs.</param>
@@ -34,4 +36,22 @@ public sealed class ResourceCollection
 
     /// <summary>Gets the indexed entries. Messages must remain stable while retained.</summary>
     public IReadOnlyDictionary<string, ResourceEntry> Items { get; }
+
+    internal Selection GetSotwSelection() =>
+        Volatile.Read(ref selection) ?? LazyInitializer.EnsureInitialized(ref selection, BuildSotwSelection);
+
+    private Selection BuildSotwSelection()
+    {
+        var entries = new ResourceEntry[Items.Count];
+        var versions = new Dictionary<string, string>(Items.Count, StringComparer.Ordinal);
+        int index = 0;
+        foreach (var (name, entry) in Items)
+        {
+            entries[index++] = entry;
+            versions.Add(name, Version);
+        }
+        return new Selection(entries, new SnapshotResourceVersions(versions));
+    }
+
+    internal sealed record Selection(ResourceEntry[] Entries, SnapshotResourceVersions Versions);
 }

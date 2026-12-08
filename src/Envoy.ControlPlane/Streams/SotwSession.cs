@@ -52,10 +52,16 @@ internal sealed partial class SotwSession(IConfigWatcher cache, ISotwCallbacks? 
         string typeUrl, CancellationToken cancellationToken)
     {
         Task canceled = Task.Delay(Timeout.Infinite, cancellationToken);
+        var candidates = new List<Task> { canceled, receive! };
+        var pendingWatches = new List<TypeWatch>();
         while (!cancellationToken.IsCancellationRequested)
         {
-            var candidates = new List<Task>(watches.Count + 2) { canceled, receive! };
-            var pendingWatches = new List<TypeWatch>();
+            candidates[1] = receive!;
+            if (candidates.Count > 2)
+            {
+                candidates.RemoveRange(2, candidates.Count - 2);
+            }
+            pendingWatches.Clear();
             if (orderedResponses is not null)
             {
                 responseReady ??= orderedResponses.Reader.WaitToReadAsync(cancellationToken).AsTask();
@@ -72,12 +78,16 @@ internal sealed partial class SotwSession(IConfigWatcher cache, ISotwCallbacks? 
                     }
                 }
             }
-            await Task.WhenAny(candidates);
+            int selected = SelectReady(candidates);
+            if (selected < 0)
+            {
+                await Task.WhenAny(candidates);
+                selected = SelectReady(candidates);
+            }
             if (cancellationToken.IsCancellationRequested)
             {
                 return;
             }
-            int selected = SelectReady(candidates);
             if (selected == 0)
             {
                 return;
@@ -144,7 +154,7 @@ internal sealed partial class SotwSession(IConfigWatcher cache, ISotwCallbacks? 
                 return index;
             }
         }
-        throw new InvalidOperationException("No completed stream operation after wake-up");
+        return -1;
     }
 
     private async ValueTask ProcessRequestAsync(DiscoveryRequest request, string typeUrl,
@@ -185,13 +195,18 @@ internal sealed partial class SotwSession(IConfigWatcher cache, ISotwCallbacks? 
             requestType = request.TypeUrl;
         }
         SotwSubscription subscription;
+        TypeWatch? reusable = null;
         if (watches.TryGetValue(requestType, out var previous))
         {
             if (previous.Nonce.Length > 0 && request.ResponseNonce != previous.Nonce)
             {
                 return;
             }
-            await previous.CloseAsync();
+            if (cache is SnapshotCache or LinearCache && previous.Responses is not null)
+            {
+                reusable = previous;
+            }
+            await previous.CloseAsync(preserveChannel: reusable is not null);
             await DrainOtherResponsesAsync(requestType, send, cancellationToken);
             subscription = previous.Subscription;
             subscription.SetResourceSubscription(request.ResourceNames);
@@ -204,14 +219,24 @@ internal sealed partial class SotwSession(IConfigWatcher cache, ISotwCallbacks? 
             }
             subscription = new SotwSubscription(request.ResourceNames, options.IsLegacyWildcardActive(requestType));
         }
-        var individual = orderedResponses is null ? CreateResponseChannel(1) : null;
-        var registration = cache.CreateWatch(request, subscription, (orderedResponses ?? individual!).Writer)
+        var individual = orderedResponses is null ? reusable?.Responses ?? CreateResponseChannel(1) : null;
+        if (reusable is not null && individual!.Reader.TryRead(out _))
+        {
+            // Closing a superseded watch discards its response, including its ready signal.
+            reusable.Pending = null;
+        }
+        var writer = (orderedResponses ?? individual!).Writer;
+        var registration = (cache is SnapshotCache snapshot
+            ? snapshot.CreateWatch(request, subscription, writer, streamWriter: true)
+            : cache.CreateWatch(request, subscription, writer))
             ?? throw new SotwProtocolException(SotwProtocolError.Unavailable, "missing resource watch");
-        var current = new TypeWatch(registration, subscription, individual);
+        var current = reusable ?? new TypeWatch(registration, subscription, individual);
+        current.Registration = registration;
+        current.Nonce = "";
         watches[requestType] = current;
         if (individual is not null)
         {
-            current.Pending = individual.Reader.WaitToReadAsync(cancellationToken).AsTask();
+            current.Pending ??= individual.Reader.WaitToReadAsync(cancellationToken).AsTask();
         }
     }
 
@@ -236,11 +261,12 @@ internal sealed partial class SotwSession(IConfigWatcher cache, ISotwCallbacks? 
         {
             return;
         }
-        var materialized = response.GetDiscoveryResponse() ?? throw new InvalidOperationException("Missing discovery response");
-        // Custom caches may share the envelope; generated cloning shares immutable payload bytes.
-        var outgoing = materialized.Clone();
+        // Custom caches may share their envelopes across streams.
+        var outgoing = cache is SnapshotCache && response is RawSotwResponse raw
+            ? raw.BuildFreshResponse()
+            : response.GetDiscoveryResponse()?.Clone() ?? throw new InvalidOperationException("Missing discovery response");
         outgoing.Nonce = (++nonce).ToString(CultureInfo.InvariantCulture);
-        current.Subscription.SetReturnedResourcesFromResponse(response.ReturnedResources);
+        current.Subscription.SetReturnedResourcesFromResponse(response.ReturnedResources, cache is SnapshotCache && response is RawSotwResponse);
         current.Nonce = outgoing.Nonce;
         if (callbacks is not null)
         {
@@ -315,16 +341,16 @@ internal sealed partial class SotwSession(IConfigWatcher cache, ISotwCallbacks? 
 
     private sealed class TypeWatch(IDisposable watch, SotwSubscription subscription, Channel<ISotwResponse>? responses)
     {
-        private IDisposable? registration = watch;
+        internal IDisposable? Registration { get; set; } = watch;
         internal SotwSubscription Subscription { get; } = subscription;
         internal Channel<ISotwResponse>? Responses { get; } = responses;
         internal Task<bool>? Pending { get; set; }
         internal string Nonce { get; set; } = "";
 
-        internal async ValueTask CloseAsync()
+        internal async ValueTask CloseAsync(bool preserveChannel = false)
         {
-            var owned = registration;
-            registration = null;
+            var owned = Registration;
+            Registration = null;
             try
             {
                 if (owned is IAsyncDisposable asynchronous)
@@ -338,8 +364,11 @@ internal sealed partial class SotwSession(IConfigWatcher cache, ISotwCallbacks? 
             }
             finally
             {
-                Responses?.Writer.TryComplete();
-                _ = Pending?.Exception;
+                if (!preserveChannel)
+                {
+                    Responses?.Writer.TryComplete();
+                    _ = Pending?.Exception;
+                }
             }
         }
     }

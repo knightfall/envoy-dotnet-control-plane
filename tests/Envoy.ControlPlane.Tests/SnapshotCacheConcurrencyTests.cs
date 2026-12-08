@@ -1,6 +1,7 @@
 using Envoy.Config.Listener.V3;
 using Envoy.ControlPlane.Cache;
 using Envoy.ControlPlane.Resources;
+using Envoy.ControlPlane.Streams;
 using Envoy.ControlPlane.Tests.Support;
 using Xunit;
 using static Envoy.ControlPlane.Tests.Support.SnapshotCacheFixtures;
@@ -50,6 +51,40 @@ public sealed class SnapshotCacheConcurrencyTests
         Assert.Equal("v2", response.ReturnedResources["listener"]);
         Assert.Equal(0, cache.GetStatusInfo("node")!.NumWatches);
         Assert.Equal("v2", cache.GetSnapshot("node").GetVersion(ResourceTypeUrls.Listener));
+    }
+
+    [Fact]
+    public async Task BlockedSelection_DoesNotHoldAnotherNodesPublication()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var resume = new ManualResetEventSlim();
+        var snapshot = ResourceFixtures.Snapshot("v1", (ResourceTypeUrls.Listener, [new Listener { Name = "listener" }]));
+        var cache = new SnapshotCache();
+        await cache.SetSnapshotAsync("node", new ObservedSnapshot(snapshot, () =>
+        {
+            entered.SetResult();
+            resume.Wait(cancellationToken);
+        }));
+        var registration = Task.Run(() => cache.CreateWatch(Request(ResourceTypeUrls.Listener),
+            Subscription(wildcard: true)), cancellationToken);
+        try
+        {
+            await entered.Task.WaitAsync(TestTimeout, cancellationToken);
+            var otherPublication = Task.Run(async () =>
+            {
+                using var other = cache.CreateWatch(Request(ResourceTypeUrls.Listener, nodeId: "other"), new SotwSubscription());
+                await cache.SetSnapshotAsync("other", snapshot);
+                return await other.Completion;
+            }, cancellationToken);
+            Assert.Equal("v1", (await otherPublication.WaitAsync(TestTimeout, cancellationToken)).ResponseVersion);
+            Assert.False(registration.IsCompleted);
+        }
+        finally
+        {
+            resume.Set();
+            using var watch = await registration.WaitAsync(TestTimeout, cancellationToken);
+        }
     }
 
     [Fact]

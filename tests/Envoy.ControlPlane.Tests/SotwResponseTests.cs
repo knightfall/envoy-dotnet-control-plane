@@ -1,6 +1,7 @@
 using Envoy.Config.Core.V3;
 using Envoy.ControlPlane.Cache;
 using Envoy.ControlPlane.Resources;
+using Envoy.ControlPlane.Streams;
 using Envoy.ControlPlane.Tests.Support;
 using Google.Protobuf;
 using Google.Protobuf.WellKnownTypes;
@@ -129,6 +130,78 @@ public sealed class SotwResponseTests
         Assert.Equal("v1", response.ReturnedResources["a"]);
         Assert.Equal("v1", response.ReturnedResources["b"]);
         await stream.Finish();
+    }
+
+    [Fact]
+    public async Task ExactSharedResponse_IsRejectedAfterSubscriptionChanges()
+    {
+        var cache = new SnapshotCache();
+        await cache.SetSnapshotAsync("client", ResourceFixtures.Snapshot("v1",
+            (ResourceTypeUrls.Cluster, [ResourceFixtures.EdsCluster("a"), ResourceFixtures.EdsCluster("b")])));
+        var request = Request(ResourceTypeUrls.Cluster, names: ["a", "b"]);
+        request.Node = new Node { Id = "client" };
+        var subscription = new SotwSubscription(["a", "b"]);
+        using var watch = cache.CreateWatch(request, subscription);
+        var response = await Wait(watch.Completion);
+        Assert.Equal(["a", "b"], response.ReturnedResources.Keys);
+        Assert.True(subscription.MatchesResponse(response));
+
+        subscription.SetResourceSubscription(new[] { "a", "c" });
+        Assert.False(subscription.MatchesResponse(response));
+    }
+
+    [Fact]
+    public async Task ReplacementWatch_DiscardsQueuedResponseBeforeReusingItsChannel()
+    {
+        var cache = new SnapshotCache();
+        await cache.SetSnapshotAsync("client", Clusters("v1"));
+        await using var stream = new StreamHarness();
+        var replacing = Signal();
+        var resume = Signal();
+        stream.Callbacks.Request = async (_, request, token) =>
+        {
+            if (request.ResourceNames.Contains("b"))
+            {
+                replacing.SetResult();
+                await resume.Task.WaitAsync(token);
+            }
+        };
+        stream.Start(ResourceTypeUrls.Cluster, cache);
+        var first = Request(type: "", names: ["a"]);
+        first.Node = new Node { Id = "client" };
+        stream.Input.Push(first);
+        var initial = await stream.NextResponse();
+        var ack = Request(type: "", nonce: initial.Nonce, names: ["a"]);
+        ack.VersionInfo = "v1";
+        stream.Input.Push(ack);
+
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(10));
+        while (cache.GetStatusInfo("client")!.NumWatches == 0)
+        {
+            await Task.Delay(1, timeout.Token);
+        }
+        var change = Request(type: "", names: ["b"]);
+        change.VersionInfo = "v1";
+        stream.Input.Push(change);
+        try
+        {
+            await replacing.Task.WaitAsync(timeout.Token);
+            await cache.SetSnapshotAsync("client", Clusters("v2"));
+        }
+        finally
+        {
+            resume.SetResult();
+        }
+
+        var replacement = await stream.NextResponse();
+        Assert.Equal("v2", replacement.VersionInfo);
+        Assert.Equal("b", Assert.Single(replacement.Resources).Unpack<Envoy.Config.Cluster.V3.Cluster>().Name);
+        await stream.Finish();
+        Assert.False(stream.Sent.Reader.TryRead(out _));
+
+        static Snapshot Clusters(string version) => ResourceFixtures.Snapshot(version,
+            (ResourceTypeUrls.Cluster, [ResourceFixtures.EdsCluster("a"), ResourceFixtures.EdsCluster("b")]));
     }
 
     [Fact]
