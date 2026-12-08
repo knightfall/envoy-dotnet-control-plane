@@ -2,7 +2,6 @@
 // Adapted for lazy .NET TTL response materialization from the pinned cache behavior.
 using Envoy.ControlPlane.Resources;
 using Envoy.Service.Discovery.V3;
-using Google.Protobuf;
 using Google.Protobuf.WellKnownTypes;
 using DiscoveryResource = Envoy.Service.Discovery.V3.Resource;
 
@@ -45,7 +44,7 @@ internal sealed class RawSotwResponse : ISotwResponse
                 payload = new Any
                 {
                     TypeUrl = ResourceTypeUrls.Prefix + DiscoveryResource.Descriptor.FullName,
-                    Value = ByteString.CopyFrom(ResourceSerialization.Serialize(wrapper)),
+                    Value = ResourceSerialization.SerializeByteString(wrapper),
                 };
             }
             else
@@ -60,6 +59,6 @@ internal sealed class RawSotwResponse : ISotwResponse
     private Any BuildPayload(ResourceEntry entry) => new()
     {
         TypeUrl = Request.TypeUrl,
-        Value = ByteString.CopyFrom(ResourceSerialization.Serialize(entry.Resource)),
+        Value = ResourceSerialization.SerializeByteString(entry.Resource),
     };
 }
