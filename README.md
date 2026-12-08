@@ -6,7 +6,7 @@ A .NET 10 library for building an [Envoy](https://www.envoyproxy.io/) xDS manage
 [![Released Envoy interoperability](https://github.com/knightfall/envoy-dotnet-control-plane/actions/workflows/envoy-interop.yml/badge.svg?branch=main)](https://github.com/knightfall/envoy-dotnet-control-plane/actions/workflows/envoy-interop.yml)
 [![NuGet](https://img.shields.io/nuget/vpre/Knightfall.Envoy.ControlPlane?label=NuGet)](https://www.nuget.org/packages/Knightfall.Envoy.ControlPlane)
 [![GitHub release](https://img.shields.io/github/v/release/knightfall/envoy-dotnet-control-plane?include_prereleases)](https://github.com/knightfall/envoy-dotnet-control-plane/releases)
-[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github/knightfall/envoy-dotnet-control-plane/badge)](https://scorecard.dev/viewer/?uri=github.com/knightfall/envoy-dotnet-control-plane)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/knightfall/envoy-dotnet-control-plane/badge)](https://scorecard.dev/viewer/?uri=github.com/knightfall/envoy-dotnet-control-plane)
 [![License](https://img.shields.io/github/license/knightfall/envoy-dotnet-control-plane)](LICENSE)
 
 ## Status and requirements
@@ -116,7 +116,7 @@ See **[Performance and operational tuning](docs/performance.md)** for full table
 Review these operational and protocol boundaries before deploying:
 
 - **Kestrel listen backlog on reconnect bursts:** Kestrel defaults to `Backlog = 512`, which overflowed during 1,000-client reconnect bursts (205 listen drops / SYN retransmits). Configure `builder.WebHost.UseSockets(o => o.Backlog = 4096)` and check Linux `net.core.somaxconn`. See [Reconnect bursts and listen backlog](docs/performance.md#reconnect-bursts-and-listen-backlog).
-- **Container memory limits and GC:** Set an explicit container memory limit so .NET derives a bounded GC heap budget (for example, 384 MiB under a 512 MiB cgroup). If you also set `DOTNET_GCHeapHardLimit`, note that it caps only the managed GC heap—leave headroom inside the container memory limit for thread stacks, native allocations, and other non-GC process memory. Uncapped Server GC defers full collections and can hold substantial heap growth and fragmentation. See [Container memory and GC tuning](docs/performance.md#container-memory-and-gc-tuning).
+- **Container memory limits and GC:** Set an explicit container memory limit so .NET derives a bounded GC heap budget (for example, 384 MiB under a 512 MiB cgroup). If you also set `DOTNET_GCHeapHardLimit`, note that it caps committed memory for the GC heap and GC bookkeeping—not total process memory—so leave headroom inside the container memory limit for thread stacks, native allocations, and other non-GC process memory. Uncapped Server GC defers full collections and can hold substantial heap growth and fragmentation. See [Container memory and GC tuning](docs/performance.md#container-memory-and-gc-tuning).
 - **Retired-node cleanup:** Call `SnapshotCache.ClearSnapshot(nodeId)` only after a node's streams, watches, and pending publications finish. Clearing removes local cache state only—it sends no deletions to Envoy. See [Live updates, rollbacks and clearing](docs/usage.md#live-updates-rollbacks-and-clearing).
 - **Security and authentication:** `Node.Id` is a cache routing key, not an authenticated identity. Configure TLS and ASP.NET Core authorization on `MapEnvoyControlPlane()` and `MapEnvoyControlPlaneHttpGateway()`. Inspect the authenticated user via `ServerCallContext.GetHttpContext().User` in the stream-open callback for streaming RPCs (retaining per-stream auth state keyed by protocol/engine and stream ID until close, since SotW and Delta assign stream IDs independently; SotW response callbacks receive the cache publication context and Delta response callbacks receive no context) and in the Fetch request callback for gRPC unary Fetch, or via `HttpContext.User` from `ResponseContext.State` in the Fetch request callback for the HTTP gateway. See [Security and authorization](src/Envoy.ControlPlane.AspNetCore/README.md#security-and-authorization).
 - **Immutable snapshots and explicit checks:** Retained protobuf messages and snapshot indexes must stay stable; publish replacement objects for updates. `SetSnapshotAsync` runs neither `EnsureConsistent()` nor optional schema validation, and returning does not mean Envoy ACKed or applied the config.
@@ -151,7 +151,7 @@ dotnet run --project tools/Envoy.ControlPlane.Tools -- envoy verify
 ```
 
 - `repository verify` builds, tests, and packs the solution, runs the pinned Go differential corpora, verifies the split-Delta replay fixture, and executes clean package consumers.
-- `envoy verify` requires Docker and runs the 35-check released Envoy 1.40.1 graph probe (SotW, Delta, removal/reconnect, and explicit Delta TTL).
+- `envoy verify` requires a Linux or macOS client connected to a Linux amd64 or arm64 Docker engine (native Windows clients are rejected before contacting Docker) and runs the 35-check released Envoy 1.40.1 graph probe (SotW, Delta, removal/reconnect, and explicit Delta TTL).
 - To run the Docker-based Testcontainers live Envoy integration suite (SotW, Delta, split-Delta replay, REST polling, MuxCache, TLS/mTLS/SDS rotation, fleet isolation, validation, and containerized package smoke tests):
 
 ```sh
@@ -165,7 +165,7 @@ CI verifies Linux, macOS, and Windows for builds, Go comparisons, and package co
 
 ### Guides and references
 
-- **[Performance and operational tuning](docs/performance.md):** Matched Go vs .NET benchmarks, 4-minute soaks, 512 MiB GC tuning, Kestrel reconnect backlog, and operational caveats.
+- **[Performance and operational tuning](docs/performance.md):** Matched Go vs .NET benchmarks, uncapped and capped soaks, 512 MiB GC tuning, Kestrel reconnect backlog, and operational caveats.
 - **[Usage and migration](docs/usage.md):** Package consumption, hosting, live updates/rollbacks, custom resource families, production gotchas, and migration.
 - **[ASP.NET Core hosting guide](src/Envoy.ControlPlane.AspNetCore/README.md):** DI, authentication/authorization, Kestrel/GC tuning, gRPC status mapping, and optional HTTP gateway.
 - **[Core library guide](src/Envoy.ControlPlane/README.md):** Snapshots, watches, `SnapshotCache`, `LinearCache`, `MuxCache`, SotW/Delta engines, TTL heartbeats, Fetch, and `SotwAdsClient`.
