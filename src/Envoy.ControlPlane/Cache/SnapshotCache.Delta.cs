@@ -1,5 +1,6 @@
 using System.Threading.Channels;
 using Envoy.ControlPlane.Resources;
+using Envoy.ControlPlane.Streams;
 using Envoy.Service.Discovery.V3;
 
 namespace Envoy.ControlPlane.Cache;
@@ -7,32 +8,45 @@ namespace Envoy.ControlPlane.Cache;
 public sealed partial class SnapshotCache
 {
     /// <inheritdoc/>
-    public IDisposable CreateDeltaWatch(DeltaDiscoveryRequest request, ISubscription subscription, ChannelWriter<IDeltaResponse> responses)
+    public IDisposable CreateDeltaWatch(DeltaDiscoveryRequest request, ISubscription subscription, ChannelWriter<IDeltaResponse> responses) =>
+        CreateDeltaWatch(request, subscription, responses, streamWriter: false);
+
+    internal IDisposable CreateDeltaWatch(DeltaDiscoveryRequest request, ISubscription subscription,
+        ChannelWriter<IDeltaResponse> responses, bool streamWriter)
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(subscription);
         ArgumentNullException.ThrowIfNull(responses);
         string nodeId = nodeHasher.Hash(request.Node);
         IDeltaResponse? immediateResponse = null;
+        NodeState node;
         StatusInfo? observedStatus = null;
+        bool usesExtension = subscription is not DeltaSubscription || !ReferenceEquals(timeProvider, TimeProvider.System);
         while (true)
         {
             Snapshot toPrepare;
-            lock (gate)
+            node = nodes.GetOrAdd(nodeId, static id => new NodeState(id));
+            using (EnterSelection(node, usesExtension))
             {
-                if (!status.TryGetValue(nodeId, out var info) || !ReferenceEquals(info, observedStatus))
+                if (node.Retired)
+                {
+                    continue;
+                }
+
+                var info = node.Status;
+                if (info is null || !ReferenceEquals(info, observedStatus))
                 {
                     var requestTime = timeProvider.GetUtcNow();
-                    if (info is null)
+                    if (node.Retired)
                     {
-                        info = new StatusInfo(gate, request.Node);
-                        status[nodeId] = info;
+                        continue;
                     }
+                    info = node.Status ?? CreateStatus(node, request.Node);
                     info.LastDeltaWatch = requestTime;
                     observedStatus = info;
                 }
 
-                snapshots.TryGetValue(nodeId, out var snapshot);
+                var snapshot = node.Snapshot;
                 if (snapshot is Snapshot builtIn && !builtIn.HasDeltaResources)
                 {
                     toPrepare = builtIn;
@@ -43,13 +57,17 @@ public sealed partial class SnapshotCache
                     {
                         snapshot.ConstructVersionMap();
                         bool replyIfEmpty = subscription.IsWildcard && request.ResponseNonce.Length == 0;
-                        immediateResponse = DeltaResponseSelection.Create(snapshot, request, subscription, replyIfEmpty, default);
+                        immediateResponse = DeltaResponseSelection.Create(snapshot, request, subscription, replyIfEmpty, default, streamOwned: streamWriter);
                     }
                     if (immediateResponse is null)
                     {
-                        long watchId = ++nextWatchId;
-                        var registration = new ResponseWatchRegistration<IDeltaResponse>(gate, responses, () => RemoveDeltaWatch(nodeId, watchId));
-                        info.DeltaWatches.Add(watchId, new PendingDeltaWatch(request, subscription, registration));
+                        long watchId = ++node.NextWatchId;
+                        var registration = new DeltaWatchRegistration(this, node, watchId, responses, streamWriter);
+                        (info.DeltaWatches ??= []).Add(watchId, new PendingDeltaWatch(request, subscription, registration));
+                        if (subscription is not DeltaSubscription)
+                        {
+                            info.ExtensionWatches++;
+                        }
                         return registration;
                     }
                     break;
@@ -58,45 +76,63 @@ public sealed partial class SnapshotCache
             // The node's snapshot can change during serialization. Recheck it before selecting or registering.
             toPrepare.ConstructVersionMap();
         }
-        var immediate = new ResponseWatchRegistration<IDeltaResponse>(gate, responses, null);
+        var immediate = new ResponseWatchRegistration<IDeltaResponse>(node.Gate, responses, null, streamWriter);
         _ = immediate.DeliverAsync(immediateResponse, default);
         return immediate;
     }
 
-    private void SelectDeltaDeliveries(IResourceSnapshot snapshot, StatusInfo info, ResponseContext context, List<Func<Task<bool>>> deliveries)
+    private void SelectDeltaDeliveries(IResourceSnapshot snapshot, StatusInfo info, ResponseContext context, ref SelectedDeliveries deliveries)
     {
-        if (info.DeltaWatches.Count == 0)
+        if (info.DeltaWatches is not { Count: > 0 } watches)
         {
             return;
         }
         snapshot.ConstructVersionMap();
-        IEnumerable<PendingDeltaWatch> pending = info.DeltaWatches.Values;
+        if (watches.Count == 1)
+        {
+            foreach (var entry in watches)
+            {
+                SelectDeltaDelivery(snapshot, entry.Value, context, ref deliveries);
+                return;
+            }
+        }
+        IEnumerable<PendingDeltaWatch> pending = watches.Values;
         if (ads)
         {
             pending = pending.OrderBy(watch => ResourceCatalog.GetResponseType(watch.Request.TypeUrl));
         }
-        var shared = snapshot is Snapshot && info.DeltaWatches.Count > 1
-            ? new DeltaResponseSelection.WildcardSelections() : null;
         foreach (var watch in pending.ToArray())
         {
-            if (DeltaResponseSelection.Create(snapshot, watch.Request, watch.Subscription, replyIfEmpty: false, context, shared) is { } response)
-            {
-                context.CancellationToken.ThrowIfCancellationRequested();
-                deliveries.Add(() => watch.Registration.DeliverAsync(response, context.CancellationToken));
-            }
+            SelectDeltaDelivery(snapshot, watch, context, ref deliveries);
         }
     }
 
-    private void RemoveDeltaWatch(string nodeId, long watchId)
+    private static void SelectDeltaDelivery(IResourceSnapshot snapshot, PendingDeltaWatch watch, ResponseContext context, ref SelectedDeliveries deliveries)
     {
-        lock (gate)
+        if (DeltaResponseSelection.Create(snapshot, watch.Request, watch.Subscription, replyIfEmpty: false, context) is { } response)
         {
-            if (status.TryGetValue(nodeId, out var info) && info.DeltaWatches.Remove(watchId))
-            {
-                RemoveIdleStatus(nodeId, info);
-            }
+            context.CancellationToken.ThrowIfCancellationRequested();
+            deliveries.Add(new SelectedDelivery(response, null, watch.Registration));
         }
     }
 
-    private sealed record PendingDeltaWatch(DeltaDiscoveryRequest Request, ISubscription Subscription, ResponseWatchRegistration<IDeltaResponse> Registration);
+    private void RemoveDeltaWatch(NodeState node, long watchId)
+    {
+        if (node.Status is { DeltaWatches: { } watches } info && watches.Remove(watchId, out var watch))
+        {
+            if (watch.Subscription is not DeltaSubscription)
+            {
+                info.ExtensionWatches--;
+            }
+            RemoveIdleStatus(node, info);
+        }
+    }
+
+    private sealed class DeltaWatchRegistration(SnapshotCache cache, NodeState node, long watchId, ChannelWriter<IDeltaResponse> responses, bool streamWriter)
+        : ResponseWatchRegistration<IDeltaResponse>(node.Gate, responses, null, streamWriter)
+    {
+        protected override void Release() => cache.RemoveDeltaWatch(node, watchId);
+    }
+
+    private readonly record struct PendingDeltaWatch(DeltaDiscoveryRequest Request, ISubscription Subscription, DeltaWatchRegistration Registration);
 }

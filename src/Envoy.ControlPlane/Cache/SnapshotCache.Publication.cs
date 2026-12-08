@@ -1,60 +1,96 @@
+using Envoy.ControlPlane.Resources;
+
 namespace Envoy.ControlPlane.Cache;
 
 public sealed partial class SnapshotCache
 {
-    private readonly Dictionary<string, NodePublication> publications = new(StringComparer.Ordinal);
-
-    private async ValueTask<NodePublication> EnterPublicationAsync(string nodeId, CancellationToken cancellationToken)
+    private SelectionScope EnterSelection(NodeState node, bool usesExtension = false)
     {
-        NodePublication publication;
-        lock (gate)
+        if (!usesExtension)
         {
-            if (!publications.TryGetValue(nodeId, out publication!))
+            var nodeScope = node.Gate.EnterScope();
+            if ((node.Snapshot is null or Snapshot) && node.Status is not { ExtensionWatches: > 0 })
             {
-                publication = new NodePublication();
-                publications.Add(nodeId, publication);
+                return new SelectionScope(nodeScope, default);
             }
-            publication.Users++;
+
+            nodeScope.Dispose();
         }
+
+        // Application-defined callbacks can reenter other nodes. Acquire their shared lock before any node lock.
+        var extensionScope = extensionGate.EnterScope();
         try
         {
-            // An uncontended setter retains the install-before-cancellation behavior.
-            if (!publication.Semaphore.Wait(0))
-            {
-                await publication.Semaphore.WaitAsync(cancellationToken);
-            }
-            return publication;
+            return new SelectionScope(node.Gate.EnterScope(), extensionScope);
         }
         catch
         {
-            ReleasePublicationReference(nodeId, publication);
+            extensionScope.Dispose();
             throw;
         }
     }
 
-    private void ExitPublication(string nodeId, NodePublication publication)
+    private readonly ref struct SelectionScope(Lock.Scope nodeScope, Lock.Scope extensionScope)
     {
-        publication.Semaphore.Release();
-        ReleasePublicationReference(nodeId, publication);
-    }
+        private readonly Lock.Scope nodeLock = nodeScope;
+        private readonly Lock.Scope extensionLock = extensionScope;
 
-    private void ReleasePublicationReference(string nodeId, NodePublication publication)
-    {
-        lock (gate)
+        public void Dispose()
         {
-            if (--publication.Users == 0)
-            {
-                publications.Remove(nodeId);
-                publication.Semaphore.Dispose();
-            }
+            nodeLock.Dispose();
+            extensionLock.Dispose();
         }
     }
 
-    private sealed class NodePublication
+    private async ValueTask<NodeState> EnterPublicationAsync(string nodeId, CancellationToken cancellationToken)
     {
-        internal SemaphoreSlim Semaphore { get; } = new(1, 1);
+        NodeState node;
+        SemaphoreSlim publication;
+        while (true)
+        {
+            node = nodes.GetOrAdd(nodeId, static id => new NodeState(id));
+            lock (node.Gate)
+            {
+                if (!node.Retired)
+                {
+                    node.PublicationUsers++;
+                    if (node.PublicationUsers == 1 && node.Publication is null)
+                    {
+                        return node;
+                    }
+                    // The first contender creates a closed semaphore. The current publisher opens it on exit.
+                    publication = node.Publication ??= new SemaphoreSlim(0, 1);
+                    break;
+                }
+            }
+        }
 
-        /// <summary>Counts the current writer and queued callers independently of the cache index.</summary>
-        internal int Users { get; set; }
+        try
+        {
+            // An uncontended setter retains the install-before-cancellation behavior.
+            if (!publication.Wait(0))
+            {
+                await publication.WaitAsync(cancellationToken);
+            }
+            return node;
+        }
+        catch
+        {
+            ExitPublication(node, releaseSlot: false);
+            throw;
+        }
+    }
+
+    private void ExitPublication(NodeState node, bool releaseSlot = true)
+    {
+        lock (node.Gate)
+        {
+            if (releaseSlot)
+            {
+                node.Publication?.Release();
+            }
+            node.PublicationUsers--;
+            RemoveIdleNode(node);
+        }
     }
 }

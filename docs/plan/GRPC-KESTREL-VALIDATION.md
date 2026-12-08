@@ -1,6 +1,6 @@
 # gRPC/Kestrel transport validation
 
-Scope: [issue #44](https://github.com/knightfall/envoy-dotnet-control-plane/issues/44). Validate gRPC for ASP.NET Core/Kestrel independently of xDS caches and protocol engines. At the time of this transport probe, production hosting was a foundation and did not yet register discovery endpoints. Subsequent hosting supports discovery registration; see the [current hosting guide](../usage.md#add-a-management-endpoint) and [root compatibility report](../compatibility/root-1.0.md). Linux results below belong to the implementing PR and its exact head/run evidence.
+Scope: [issue #44](https://github.com/knightfall/envoy-dotnet-control-plane/issues/44). Validate gRPC for ASP.NET Core/Kestrel independently of xDS caches and protocol engines. At the time of this transport probe, production hosting was a foundation and did not yet register discovery endpoints. Subsequent hosting supports discovery registration; see the [current hosting guide](../usage.md#add-a-management-endpoint), [root compatibility report](../compatibility/root-1.0.md) and [Performance and operational tuning](../performance.md) (which records matched 1,000-client xDS fan-out benchmarks, GC tuning and Kestrel backlog trials). Linux results below belong to the implementing PR and its exact head/run evidence.
 
 ## Stack choice
 

@@ -128,7 +128,7 @@ public sealed class Snapshot : IResourceSnapshot
         }
     }
 
-    private ResourceCollection? GetCollection(string typeUrl)
+    internal ResourceCollection? GetCollection(string typeUrl)
     {
         var type = ResourceCatalog.GetResponseType(typeUrl);
         return type == ResponseType.Unknown ? null : groups[(int)type];

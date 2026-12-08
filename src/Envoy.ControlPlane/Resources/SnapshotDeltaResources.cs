@@ -23,7 +23,7 @@ internal sealed class SnapshotDeltaResources
                 versions.Add(name, ResourceSerialization.ComputeHash(payload.Span));
             }
         }
-        Versions = new SnapshotResourceVersions(versions);
+        Versions = new SnapshotResourceVersions(versions, isDeltaSnapshot: true);
     }
 
     internal SnapshotResourceVersions Versions { get; }
@@ -33,4 +33,14 @@ internal sealed class SnapshotDeltaResources
 
 /// <summary>Owns a privately built version map that streams can share without retaining serialized payloads.</summary>
 /// <param name="versions">The ordinal dictionary transferred to this instance.</param>
-internal sealed class SnapshotResourceVersions(Dictionary<string, string> versions) : ReadOnlyDictionary<string, string>(versions);
+/// <param name="isDeltaSnapshot">Whether this is the complete map of a prepared Delta snapshot group.</param>
+internal sealed class SnapshotResourceVersions(Dictionary<string, string> versions, bool isDeltaSnapshot = false)
+    : ReadOnlyDictionary<string, string>(versions)
+{
+    private SnapshotResourceNames? names;
+
+    internal bool IsDeltaSnapshot { get; } = isDeltaSnapshot;
+
+    internal SnapshotResourceNames Names => Volatile.Read(ref names)
+        ?? LazyInitializer.EnsureInitialized(ref names, () => new SnapshotResourceNames(Keys.ToArray()));
+}

@@ -1,7 +1,9 @@
+using System.Collections.Concurrent;
 using System.Runtime.ExceptionServices;
 using System.Threading.Channels;
 using Envoy.Config.Core.V3;
 using Envoy.ControlPlane.Resources;
+using Envoy.ControlPlane.Streams;
 using Envoy.Service.Discovery.V3;
 
 namespace Envoy.ControlPlane.Cache;
@@ -9,13 +11,13 @@ namespace Envoy.ControlPlane.Cache;
 /// <summary>Stores stable snapshots and delivers one-shot SotW and Delta responses by node.</summary>
 public sealed partial class SnapshotCache : IConfigWatcher, IConfigFetcher
 {
-    private readonly object gate = new();
-    private readonly Dictionary<string, IResourceSnapshot> snapshots = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, StatusInfo> status = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, NodeState> nodes = new(StringComparer.Ordinal);
+    private readonly Lock extensionGate = new();
+    private readonly Lock statusKeysGate = new();
+    private readonly Dictionary<string, StatusInfo> statusIndex = new(StringComparer.Ordinal);
     private readonly bool ads;
     private readonly INodeHasher nodeHasher;
     private readonly TimeProvider timeProvider;
-    private long nextWatchId;
 
     /// <summary>Creates a cache with optional ADS readiness, node hashing and application clock.</summary>
     /// <param name="ads">Whether exact-name subscriptions must cover snapshot resources.</param>
@@ -39,32 +41,32 @@ public sealed partial class SnapshotCache : IConfigWatcher, IConfigFetcher
     public async Task SetSnapshotAsync(string nodeId, IResourceSnapshot snapshot, ResponseContext context = default)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
-        var publication = await EnterPublicationAsync(nodeId, context.CancellationToken);
+        var node = await EnterPublicationAsync(nodeId, context.CancellationToken);
         try
         {
-            var deliveries = new List<Func<Task<bool>>>();
+            var deliveries = new SelectedDeliveries();
             Exception? failure = null;
             try
             {
-                InstallSnapshotAndSelectDeliveries(nodeId, snapshot, context, deliveries);
+                InstallSnapshotAndSelectDeliveries(node, snapshot, context, ref deliveries);
             }
             catch (Exception error) when (error is not OutOfMemoryException)
             {
                 failure = error;
             }
-            await DeliverSelectedAsync(deliveries, failure);
+            await DeliverSelectedAsync(deliveries, context.CancellationToken, failure);
         }
         finally
         {
-            ExitPublication(nodeId, publication);
+            ExitPublication(node);
         }
     }
 
-    private static async Task DeliverSelectedAsync(List<Func<Task<bool>>> deliveries, Exception? failure)
+    private static async Task DeliverSelectedAsync(SelectedDeliveries deliveries, CancellationToken cancellationToken, Exception? failure)
     {
         try
         {
-            await Task.WhenAll(deliveries.Select(start => start()));
+            await deliveries.Start(cancellationToken);
         }
         catch (Exception error) when (error is not OutOfMemoryException)
         {
@@ -76,15 +78,14 @@ public sealed partial class SnapshotCache : IConfigWatcher, IConfigFetcher
         }
     }
 
-    private void InstallSnapshotAndSelectDeliveries(string nodeId, IResourceSnapshot snapshot, ResponseContext context,
-        List<Func<Task<bool>>> deliveries)
+    private void InstallSnapshotAndSelectDeliveries(NodeState node, IResourceSnapshot snapshot, ResponseContext context,
+        ref SelectedDeliveries deliveries)
     {
-        lock (gate)
+        using (EnterSelection(node, snapshot is not Snapshot))
         {
-            if (snapshot is not Snapshot builtIn || builtIn.HasDeltaResources
-                || !status.TryGetValue(nodeId, out var info) || info.DeltaWatches.Count == 0)
+            if (snapshot is not Snapshot builtIn || builtIn.HasDeltaResources || node.Status is not { DeltaWatches.Count: > 0 })
             {
-                InstallAndSelect();
+                InstallAndSelect(node, snapshot, context, ref deliveries);
                 return;
             }
         }
@@ -99,47 +100,65 @@ public sealed partial class SnapshotCache : IConfigWatcher, IConfigFetcher
         {
             preparationFailure = ExceptionDispatchInfo.Capture(error);
         }
-        lock (gate)
+        using (EnterSelection(node, snapshot is not Snapshot))
         {
-            InstallAndSelect(preparationFailure);
+            InstallAndSelect(node, snapshot, context, ref deliveries, preparationFailure);
         }
+    }
 
-        void InstallAndSelect(ExceptionDispatchInfo? deltaFailure = null)
+    private void InstallAndSelect(NodeState node, IResourceSnapshot snapshot, ResponseContext context,
+        ref SelectedDeliveries deliveries, ExceptionDispatchInfo? deltaFailure = null)
+    {
+        node.Snapshot = snapshot;
+        var info = node.Status;
+        if (info is not null)
         {
-            snapshots[nodeId] = snapshot;
-            if (status.TryGetValue(nodeId, out var info))
+            SelectDeliveries(snapshot, info, context, ref deliveries);
+        }
+        // Preserve installation and any already selected SotW writes if Delta preparation fails.
+        deltaFailure?.Throw();
+        if (info is not null)
+        {
+            SelectDeltaDeliveries(snapshot, info, context, ref deliveries);
+        }
+    }
+
+    private void SelectDeliveries(IResourceSnapshot snapshot, StatusInfo info, ResponseContext context, ref SelectedDeliveries deliveries)
+    {
+        if (info.Watches is not { Count: > 0 } watches)
+        {
+            return;
+        }
+        if (watches.Count == 1)
+        {
+            foreach (var entry in watches)
             {
-                SelectDeliveries(snapshot, info, context, deliveries);
+                SelectDelivery(snapshot, entry.Value, context, ref deliveries);
+                return;
             }
-            // Preserve installation and any already selected SotW writes if Delta preparation fails.
-            deltaFailure?.Throw();
-            if (info is not null)
+        }
+        else
+        {
+            IEnumerable<PendingWatch> pending = watches.Values;
+            if (ads)
             {
-                SelectDeltaDeliveries(snapshot, info, context, deliveries);
+                pending = pending.OrderBy(watch => ResourceCatalog.GetResponseType(watch.Request.TypeUrl));
+            }
+            // Preserve selection order when the captured writes start outside the node lock.
+            foreach (var watch in pending.ToArray())
+            {
+                SelectDelivery(snapshot, watch, context, ref deliveries);
             }
         }
     }
 
-    private void SelectDeliveries(IResourceSnapshot snapshot, StatusInfo info, ResponseContext context,
-        List<Func<Task<bool>>> deliveries)
+    private void SelectDelivery(IResourceSnapshot snapshot, PendingWatch watch, ResponseContext context, ref SelectedDeliveries deliveries)
     {
-        IEnumerable<PendingWatch> pending = info.Watches.Values;
-        if (ads)
+        if (snapshot.GetVersion(watch.Request.TypeUrl) != watch.Request.VersionInfo
+            && SotwResponseSelection.Create(snapshot, watch.Request, watch.Subscription, ads, context).Response is { } response)
         {
-            pending = pending.OrderBy(watch => ResourceCatalog.GetResponseType(watch.Request.TypeUrl));
-        }
-        // Preserve selection order when the captured writes start outside the cache lock.
-        foreach (var watch in pending.ToArray())
-        {
-            if (snapshot.GetVersion(watch.Request.TypeUrl) != watch.Request.VersionInfo)
-            {
-                var selection = SotwResponseSelection.Create(snapshot, watch.Request, watch.Subscription, ads, context);
-                if (selection.Response is { } response)
-                {
-                    context.CancellationToken.ThrowIfCancellationRequested();
-                    deliveries.Add(() => watch.Registration.DeliverAsync(response, context.CancellationToken));
-                }
-            }
+            context.CancellationToken.ThrowIfCancellationRequested();
+            deliveries.Add(new SelectedDelivery(response, watch.Registration, null));
         }
     }
 
@@ -148,11 +167,17 @@ public sealed partial class SnapshotCache : IConfigWatcher, IConfigFetcher
     /// <exception cref="KeyNotFoundException">The node has no published snapshot.</exception>
     public IResourceSnapshot GetSnapshot(string nodeId)
     {
-        lock (gate)
+        if (nodes.TryGetValue(nodeId, out var node))
         {
-            return snapshots.TryGetValue(nodeId, out var snapshot) ? snapshot
-                : throw new KeyNotFoundException("No snapshot found for node " + nodeId);
+            lock (node.Gate)
+            {
+                if (node.Snapshot is { } snapshot)
+                {
+                    return snapshot;
+                }
+            }
         }
+        throw new KeyNotFoundException("No snapshot found for node " + nodeId);
     }
 
     /// <summary>Removes a node's retained snapshot and indexed status.</summary>
@@ -165,48 +190,70 @@ public sealed partial class SnapshotCache : IConfigWatcher, IConfigFetcher
     /// </remarks>
     public void ClearSnapshot(string nodeId)
     {
-        lock (gate)
+        if (nodes.TryGetValue(nodeId, out var node))
         {
-            snapshots.Remove(nodeId);
-            status.Remove(nodeId);
+            lock (node.Gate)
+            {
+                node.Snapshot = null;
+                ClearStatus(node);
+                RemoveIdleNode(node);
+            }
         }
     }
 
     /// <inheritdoc/>
-    public IDisposable CreateWatch(DiscoveryRequest request, ISubscription subscription, ChannelWriter<ISotwResponse> responses)
+    public IDisposable CreateWatch(DiscoveryRequest request, ISubscription subscription, ChannelWriter<ISotwResponse> responses) =>
+        CreateWatch(request, subscription, responses, streamWriter: false);
+
+    internal IDisposable CreateWatch(DiscoveryRequest request, ISubscription subscription, ChannelWriter<ISotwResponse> responses, bool streamWriter)
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(subscription);
         ArgumentNullException.ThrowIfNull(responses);
         string nodeId = nodeHasher.Hash(request.Node);
-        ISotwResponse? immediateResponse = null;
-        lock (gate)
+        ISotwResponse immediateResponse;
+        NodeState node;
+        bool usesExtension = subscription is not SotwSubscription || !ReferenceEquals(timeProvider, TimeProvider.System);
+        while (true)
         {
-            var requestTime = timeProvider.GetUtcNow();
-            if (!status.TryGetValue(nodeId, out var info))
+            node = nodes.GetOrAdd(nodeId, static id => new NodeState(id));
+            using (EnterSelection(node, usesExtension))
             {
-                info = new StatusInfo(gate, request.Node);
-                status[nodeId] = info;
-            }
-            info.LastWatch = requestTime;
-            if (snapshots.TryGetValue(nodeId, out var snapshot))
-            {
-                var selection = SotwResponseSelection.Create(snapshot, request, subscription, ads, default);
-                if (selection.Untracked)
+                if (node.Retired)
                 {
-                    return new ResponseWatchRegistration<ISotwResponse>(gate, responses, null);
+                    continue;
                 }
-                immediateResponse = selection.Response;
-            }
-            if (immediateResponse is null)
-            {
-                long watchId = ++nextWatchId;
-                var registration = new ResponseWatchRegistration<ISotwResponse>(gate, responses, () => RemoveWatch(nodeId, watchId));
-                info.Watches.Add(watchId, new PendingWatch(request, subscription, registration));
+                var requestTime = timeProvider.GetUtcNow();
+                if (node.Retired)
+                {
+                    continue;
+                }
+                var info = node.Status ?? CreateStatus(node, request.Node);
+                info.LastWatch = requestTime;
+                if (node.Snapshot is { } snapshot)
+                {
+                    var selection = SotwResponseSelection.Create(snapshot, request, subscription, ads, default);
+                    if (selection.Untracked)
+                    {
+                        return new ResponseWatchRegistration<ISotwResponse>(node.Gate, responses, null, streamWriter);
+                    }
+                    if (selection.Response is { } response)
+                    {
+                        immediateResponse = response;
+                        break;
+                    }
+                }
+                long watchId = ++node.NextWatchId;
+                var registration = new SotwWatchRegistration(this, node, watchId, responses, streamWriter);
+                (info.Watches ??= []).Add(watchId, new PendingWatch(request, subscription, registration));
+                if (subscription is not SotwSubscription)
+                {
+                    info.ExtensionWatches++;
+                }
                 return registration;
             }
         }
-        var immediate = new ResponseWatchRegistration<ISotwResponse>(gate, responses, null);
+        var immediate = new ResponseWatchRegistration<ISotwResponse>(node.Gate, responses, null, streamWriter);
         _ = immediate.DeliverAsync(immediateResponse, default);
         return immediate;
     }
@@ -216,47 +263,105 @@ public sealed partial class SnapshotCache : IConfigWatcher, IConfigFetcher
     /// <param name="nodeId">The cache key.</param>
     public IStatusInfo? GetStatusInfo(string nodeId)
     {
-        lock (gate)
+        if (!nodes.TryGetValue(nodeId, out var node))
         {
-            return status.GetValueOrDefault(nodeId);
+            return null;
+        }
+        lock (node.Gate)
+        {
+            return node.Status;
         }
     }
 
     /// <summary>Returns current status keys; publication alone does not create status.</summary>
     public string[] GetStatusKeys()
     {
-        lock (gate)
+        lock (statusKeysGate)
         {
-            return status.Keys.ToArray();
+            return statusIndex.Keys.ToArray();
         }
     }
 
-    private void RemoveWatch(string nodeId, long watchId)
+    private StatusInfo CreateStatus(NodeState node, Node? requestNode)
     {
-        lock (gate)
+        var info = new StatusInfo(node.Gate, requestNode);
+        lock (statusKeysGate)
         {
-            if (status.TryGetValue(nodeId, out var info) && info.Watches.Remove(watchId))
+            node.Status = info;
+            statusIndex.Add(node.Id, info);
+        }
+        return info;
+    }
+
+    private void ClearStatus(NodeState node)
+    {
+        if (node.Status is not null)
+        {
+            lock (statusKeysGate)
             {
-                RemoveIdleStatus(nodeId, info);
+                node.Status = null;
+                statusIndex.Remove(node.Id);
             }
         }
     }
 
-    private void RemoveIdleStatus(string nodeId, StatusInfo info)
+    private void RemoveWatch(NodeState node, long watchId)
     {
-        // Call under the cache gate so publication and watch removal share the same status lifetime.
-        if (info.Watches.Count == 0 && info.DeltaWatches.Count == 0 && !snapshots.ContainsKey(nodeId))
+        // IDs belong to the node and continue increasing when its status is cleared and replaced.
+        if (node.Status is { Watches: { } watches } info && watches.Remove(watchId, out var watch))
         {
-            status.Remove(nodeId);
+            if (watch.Subscription is not SotwSubscription)
+            {
+                info.ExtensionWatches--;
+            }
+            RemoveIdleStatus(node, info);
         }
     }
 
-    private sealed record PendingWatch(DiscoveryRequest Request, ISubscription Subscription, ResponseWatchRegistration<ISotwResponse> Registration);
-
-    private sealed class StatusInfo(object gate, Node? node) : IStatusInfo
+    private void RemoveIdleStatus(NodeState node, StatusInfo info)
     {
-        internal Dictionary<long, PendingWatch> Watches { get; } = new();
-        internal Dictionary<long, PendingDeltaWatch> DeltaWatches { get; } = new();
+        if (node.Snapshot is null && info.Watches is not { Count: > 0 } && info.DeltaWatches is not { Count: > 0 })
+        {
+            ClearStatus(node);
+            RemoveIdleNode(node);
+        }
+    }
+
+    private void RemoveIdleNode(NodeState node)
+    {
+        if (!node.Retired && node.Snapshot is null && node.Status is null && node.PublicationUsers == 0)
+        {
+            node.Retired = true;
+            nodes.TryRemove(new KeyValuePair<string, NodeState>(node.Id, node));
+            node.Publication?.Dispose();
+        }
+    }
+
+    private sealed class NodeState(string id)
+    {
+        internal string Id { get; } = id;
+        internal Lock Gate { get; } = new();
+        internal SemaphoreSlim? Publication { get; set; }
+        internal int PublicationUsers { get; set; }
+        internal bool Retired { get; set; }
+        internal IResourceSnapshot? Snapshot { get; set; }
+        internal StatusInfo? Status { get; set; }
+        internal long NextWatchId { get; set; }
+    }
+
+    private sealed class SotwWatchRegistration(SnapshotCache cache, NodeState node, long watchId, ChannelWriter<ISotwResponse> responses, bool streamWriter)
+        : ResponseWatchRegistration<ISotwResponse>(node.Gate, responses, null, streamWriter)
+    {
+        protected override void Release() => cache.RemoveWatch(node, watchId);
+    }
+
+    private readonly record struct PendingWatch(DiscoveryRequest Request, ISubscription Subscription, SotwWatchRegistration Registration);
+
+    private sealed class StatusInfo(Lock gate, Node? node) : IStatusInfo
+    {
+        internal Dictionary<long, PendingWatch>? Watches { get; set; }
+        internal Dictionary<long, PendingDeltaWatch>? DeltaWatches { get; set; }
+        internal int ExtensionWatches { get; set; }
         internal DateTimeOffset LastWatch { get; set; }
         internal DateTimeOffset LastDeltaWatch { get; set; }
         public Node? Node
@@ -276,7 +381,7 @@ public sealed partial class SnapshotCache : IConfigWatcher, IConfigFetcher
             {
                 lock (gate)
                 {
-                    return Watches.Count;
+                    return Watches?.Count ?? 0;
                 }
             }
         }
@@ -287,7 +392,7 @@ public sealed partial class SnapshotCache : IConfigWatcher, IConfigFetcher
             {
                 lock (gate)
                 {
-                    return DeltaWatches.Count;
+                    return DeltaWatches?.Count ?? 0;
                 }
             }
         }

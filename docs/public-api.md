@@ -1,6 +1,6 @@
 # Public API and lifetime contracts
 
-This is the root 1.0 API review for T25. The [compatibility report](compatibility/root-1.0.md) maps behavior to evidence; the package readmes contain detailed examples. Candidate identities and release verification remain tracked in the [release checklist](releases/root-1.0.md).
+This is the root 1.0 API review for T25. The [compatibility report](compatibility/root-1.0.md) maps behavior to evidence; the package readmes contain detailed examples; [Performance and operational tuning](performance.md) records matched Go and .NET xDS fan-out behavior, container GC sizing and Kestrel backlog guidance. Candidate identities and release verification remain tracked in the [release checklist](releases/root-1.0.md).
 
 ## Package boundaries and versions
 
@@ -26,9 +26,9 @@ The five packages use the `Knightfall.Envoy.ControlPlane` prefix: Core uses the 
 
 SnapshotCache serializes snapshot publication and heartbeat delivery for each cache key. A later publication for the same key can wait for Delta preparation or for an earlier response to enqueue. Backpressure occurs when enough eligible watches share the ordered SotW ADS queue (12 entries) or the Delta queue (24 entries), or when an application supplies a small or slow writer. The wait can continue until the reader drains the queue, the publication is canceled, or the watch is disposed. Other node keys can publish while a writer waits or while a built-in snapshot prepares its Delta versions. Cache indexes and watch selection still use shared synchronization. This differs from the pinned Go cache's cross-node publication order. Applications that need an order across keys can await their publications in sequence. Writers shared across node keys must support concurrent calls.
 
-`ClearSnapshot` is local cleanup for a key whose streams and watches have closed. It sends no deletion responses and leaves any configuration Envoy has accepted in place. A new request or reconnect can register a new watch. Use `SetSnapshotAsync` to publish updates, rollbacks or withdrawals to connected proxies. In-flight and queued operations for a cleared key keep their place and can still deliver or install a snapshot. Publication state is released when the last operation for that key settles. See [live updates, rollbacks and clearing](usage.md#live-updates-rollbacks-and-clearing).
+`ClearSnapshot` is local cleanup for a key whose streams and watches have closed. It sends no deletion responses and leaves any configuration Envoy has accepted in place. A new request or reconnect can register a new watch. Use `SetSnapshotAsync` to publish updates, rollbacks or withdrawals to connected proxies. In-flight and queued operations for a cleared key keep their place and can still deliver or install a snapshot. Publication state is released when the last operation for that key settles. See [live updates, rollbacks and clearing](usage.md#live-updates-rollbacks-and-clearing) and [memory footprint and node lifecycle](performance.md#memory-footprint-and-node-lifecycle).
 
-LinearCache serializes publication across its single resource index. Both caches invoke channel writers outside cache synchronization. Lazy responses may fail when materialized after a successful watch delivery. `TimeSpan` carries 100 ns precision.
+LinearCache serializes publication across its single resource index. Both caches invoke caller-provided channel writers outside cache synchronization. Lazy responses may fail when materialized after a successful watch delivery. `TimeSpan` carries 100 ns precision.
 
 ## Channels, cancellation and disposal
 
