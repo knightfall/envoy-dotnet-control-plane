@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using Envoy.ControlPlane.Resources;
 using Envoy.Service.Discovery.V3;
 
@@ -8,18 +9,24 @@ internal static class SotwResponseSelection
     internal static (ISotwResponse? Response, bool Untracked) Create(IResourceSnapshot snapshot, DiscoveryRequest request,
         ISubscription subscription, bool ads, ResponseContext context)
     {
-        var resources = snapshot.GetResourcesAndTtl(request.TypeUrl) ?? new Dictionary<string, ResourceEntry>();
+        var resources = snapshot.GetResourcesAndTtl(request.TypeUrl) ?? FrozenDictionary<string, ResourceEntry>.Empty;
         var subscribed = subscription.SubscribedResources;
         var known = subscription.ReturnedResources;
-        if (ads && !subscription.IsWildcard && resources.Keys.Any(name => !subscribed.Contains(name)))
+        if (ads && !subscription.IsWildcard)
         {
-            return (null, true);
+            foreach (string name in resources.Keys)
+            {
+                if (!subscribed.Contains(name))
+                {
+                    return (null, true);
+                }
+            }
         }
 
         string version = snapshot.GetVersion(request.TypeUrl);
         bool fullState = ResourceCatalog.RequiresFullStateInSotw(request.TypeUrl);
-        var changed = new HashSet<string>(StringComparer.Ordinal);
-        var deleted = new List<string>();
+        HashSet<string>? changed = null;
+        List<string>? deleted = null;
         if (version == request.VersionInfo)
         {
             if (subscription.IsWildcard)
@@ -28,7 +35,7 @@ internal static class SotwResponseSelection
                 {
                     if (!known.ContainsKey(name))
                     {
-                        changed.Add(name);
+                        (changed ??= new HashSet<string>(StringComparer.Ordinal)).Add(name);
                     }
                 }
             }
@@ -36,10 +43,10 @@ internal static class SotwResponseSelection
             {
                 if (resources.ContainsKey(name) && !known.ContainsKey(name))
                 {
-                    changed.Add(name);
+                    (changed ??= new HashSet<string>(StringComparer.Ordinal)).Add(name);
                 }
             }
-            if (changed.Count == 0 && !fullState)
+            if (changed is null && !fullState)
             {
                 return (null, false);
             }
@@ -47,20 +54,23 @@ internal static class SotwResponseSelection
             {
                 if (!resources.ContainsKey(name) || (!subscription.IsWildcard && !subscribed.Contains(name)))
                 {
-                    deleted.Add(name);
+                    (deleted ??= []).Add(name);
                 }
             }
-            if (changed.Count == 0 && deleted.Count == 0)
+            if (changed is null && deleted is null)
             {
                 return (null, false);
             }
         }
 
-        var selected = new List<ResourceEntry>();
+        List<ResourceEntry> selected;
         Dictionary<string, string> returned;
         if (version != request.VersionInfo || fullState)
         {
-            returned = new Dictionary<string, string>(StringComparer.Ordinal);
+            // Wildcard and ADS select the complete resource group. Exact non-ADS requests can be sparse.
+            int capacity = subscription.IsWildcard || ads ? resources.Count : 0;
+            selected = new List<ResourceEntry>(capacity);
+            returned = new Dictionary<string, string>(capacity, StringComparer.Ordinal);
             if (subscription.IsWildcard)
             {
                 foreach (var (name, entry) in resources)
@@ -80,15 +90,22 @@ internal static class SotwResponseSelection
         }
         else
         {
+            selected = new List<ResourceEntry>(changed?.Count ?? 0);
             returned = new Dictionary<string, string>(known, StringComparer.Ordinal);
-            foreach (string name in changed)
+            if (changed is not null)
             {
-                selected.Add(resources[name]);
-                returned[name] = version;
+                foreach (string name in changed)
+                {
+                    selected.Add(resources[name]);
+                    returned[name] = version;
+                }
             }
-            foreach (string name in deleted)
+            if (deleted is not null)
             {
-                returned.Remove(name);
+                foreach (string name in deleted)
+                {
+                    returned.Remove(name);
+                }
             }
         }
         return (new RawSotwResponse(request, version, selected, returned, context,
