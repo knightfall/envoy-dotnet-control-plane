@@ -37,5 +37,10 @@ internal sealed class SnapshotDeltaResources
 internal sealed class SnapshotResourceVersions(Dictionary<string, string> versions, bool isDeltaSnapshot = false)
     : ReadOnlyDictionary<string, string>(versions)
 {
+    private SnapshotResourceNames? names;
+
     internal bool IsDeltaSnapshot { get; } = isDeltaSnapshot;
+
+    internal SnapshotResourceNames Names => Volatile.Read(ref names)
+        ?? LazyInitializer.EnsureInitialized(ref names, () => new SnapshotResourceNames(Keys.ToArray()));
 }

@@ -3,6 +3,7 @@ using Envoy.Config.Route.V3;
 using Envoy.ControlPlane.Cache;
 using Envoy.ControlPlane.Resources;
 using Envoy.ControlPlane.Streams;
+using Envoy.ControlPlane.Tests.Support;
 using Envoy.Service.Discovery.V3;
 using Google.Protobuf;
 using Microsoft.Extensions.Time.Testing;
@@ -104,6 +105,40 @@ public sealed class WatchWriterReentrancyTests
                 Assert.Equal(0, cache.NumCacheWatches);
             }
         }
+    }
+
+    [Fact]
+    public async Task CancellationDuringFanOut_RetainsLaterStreamWatchForRetry()
+    {
+        var cache = new SnapshotCache();
+        using var cancellation = new CancellationTokenSource();
+        var writer = new CallbackWriter<ISotwResponse>(cancellation.Cancel);
+        using var first = cache.CreateWatch(Request(ResourceTypeUrls.Route), new SotwSubscription(["a"]), writer);
+
+        await using var stream = new DeltaHarness();
+        stream.Start(ResourceTypeUrls.Route, cache: cache);
+        stream.Input.Push(DeltaRequest());
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(10));
+        var status = cache.GetStatusInfo("node")!;
+        while (status.NumDeltaWatches == 0)
+        {
+            await Task.Delay(1, timeout.Token);
+        }
+
+        // SotW writes start before Delta writes. Cancel after selection while the stream channel has capacity.
+        var canceled = await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            cache.SetSnapshotAsync("node", Routes("v1", Entry("a")), new ResponseContext(cancellation.Token)));
+        Assert.Equal(cancellation.Token, canceled.CancellationToken);
+        Assert.Equal("v1", (await Wait(writer.Response)).ResponseVersion);
+        Assert.Equal(0, status.NumWatches);
+        Assert.Equal(1, status.NumDeltaWatches);
+
+        await cache.SetSnapshotAsync("node", Routes("v2", Entry("a")));
+        Assert.Equal("v2", (await stream.NextResponse()).SystemVersionInfo);
+        Assert.Equal(0, status.NumDeltaWatches);
+        await stream.Finish();
+        Assert.False(stream.Sent.Reader.TryRead(out _));
     }
 
     [Fact]

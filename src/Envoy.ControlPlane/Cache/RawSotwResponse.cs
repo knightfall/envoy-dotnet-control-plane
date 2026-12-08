@@ -2,6 +2,7 @@
 // Adapted for lazy .NET TTL response materialization from the pinned cache behavior.
 using Envoy.ControlPlane.Resources;
 using Envoy.Service.Discovery.V3;
+using Google.Protobuf;
 using Google.Protobuf.WellKnownTypes;
 using DiscoveryResource = Envoy.Service.Discovery.V3.Resource;
 
@@ -12,11 +13,13 @@ internal sealed class RawSotwResponse : ISotwResponse
     private readonly IReadOnlyList<ResourceEntry> resources;
     private readonly bool heartbeat;
     private readonly SnapshotSotwPayloads? payloads;
+    private readonly ByteString?[]? indexedPayloads;
     private Lazy<DiscoveryResponse>? materialized;
 
     internal RawSotwResponse(DiscoveryRequest request, string version, IReadOnlyList<ResourceEntry> resources,
         IReadOnlyDictionary<string, string> returned, ResponseContext context, bool heartbeat = false,
-        SnapshotSotwPayloads? payloads = null, IReadOnlySet<string>? exactSubscription = null)
+        SnapshotSotwPayloads? payloads = null, IReadOnlySet<string>? exactSubscription = null,
+        ByteString?[]? indexedPayloads = null)
     {
         Request = request;
         ResponseVersion = version;
@@ -25,6 +28,7 @@ internal sealed class RawSotwResponse : ISotwResponse
         this.resources = resources;
         this.heartbeat = heartbeat;
         this.payloads = payloads;
+        this.indexedPayloads = indexedPayloads;
         ExactSubscription = exactSubscription;
     }
 
@@ -41,8 +45,9 @@ internal sealed class RawSotwResponse : ISotwResponse
     {
         var response = new DiscoveryResponse { TypeUrl = Request.TypeUrl, VersionInfo = ResponseVersion };
         response.Resources.Capacity = resources.Count;
-        foreach (var entry in resources)
+        for (int index = 0; index < resources.Count; index++)
         {
+            var entry = resources[index];
             Any payload;
             if (entry.Ttl is { } ttl)
             {
@@ -50,7 +55,7 @@ internal sealed class RawSotwResponse : ISotwResponse
                 {
                     Name = ResourceCatalog.GetName(entry.Resource),
                     Ttl = Duration.FromTimeSpan(ttl),
-                    Resource_ = heartbeat ? null : BuildPayload(entry, payloads),
+                    Resource_ = heartbeat ? null : BuildPayload(entry, index),
                 };
                 payload = new Any
                 {
@@ -60,16 +65,25 @@ internal sealed class RawSotwResponse : ISotwResponse
             }
             else
             {
-                payload = BuildPayload(entry, payloads);
+                payload = BuildPayload(entry, index);
             }
             response.Resources.Add(payload);
         }
         return response;
     }
 
-    private Any BuildPayload(ResourceEntry entry, SnapshotSotwPayloads? payloads) => new()
+    private Any BuildPayload(ResourceEntry entry, int index)
     {
-        TypeUrl = Request.TypeUrl,
-        Value = payloads?.Get(entry) ?? ResourceSerialization.SerializeByteString(entry.Resource),
-    };
+        ByteString? bytes = indexedPayloads is null ? null : Volatile.Read(ref indexedPayloads[index]);
+        if (bytes is null)
+        {
+            // Sparse watches and Fetch share the same lazy serialization as a full selection.
+            bytes = payloads?.Get(entry) ?? ResourceSerialization.SerializeByteString(entry.Resource);
+            if (indexedPayloads is not null)
+            {
+                Volatile.Write(ref indexedPayloads[index], bytes);
+            }
+        }
+        return new Any { TypeUrl = Request.TypeUrl, Value = bytes };
+    }
 }

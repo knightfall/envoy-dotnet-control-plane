@@ -59,13 +59,12 @@ internal sealed class DeltaSession(IConfigWatcher cache, IDeltaCallbacks? callba
     private async Task ProcessAsync(Func<DeltaDiscoveryResponse, CancellationToken, ValueTask> send,
         string typeUrl, CancellationToken cancellationToken)
     {
-        Task canceled = Task.Delay(Timeout.Infinite, cancellationToken);
         while (!cancellationToken.IsCancellationRequested)
         {
             responseReady ??= responses.Reader.WaitToReadAsync(cancellationToken).AsTask();
             if (!receive!.IsCompleted && !responseReady.IsCompleted)
             {
-                await Task.WhenAny(canceled, receive, responseReady);
+                await Task.WhenAny(receive, responseReady);
             }
             if (cancellationToken.IsCancellationRequested)
             {

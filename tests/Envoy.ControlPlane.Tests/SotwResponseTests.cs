@@ -133,6 +133,37 @@ public sealed class SotwResponseTests
     }
 
     [Fact]
+    public async Task ExactSnapshotUpdates_PreserveRequestOrderWhenCollectionOrderOrMembershipChanges()
+    {
+        var cache = new SnapshotCache();
+        await using var stream = new StreamHarness();
+        stream.Start(ResourceTypeUrls.Cluster, cache);
+        string[] subscribed = ["b", "a"];
+        string previousNonce = "";
+        string previousVersion = "";
+        await VerifyUpdate("v1", ["b", "a"], ["b", "a"]);
+        await VerifyUpdate("v2", ["b", "a"], ["b", "a"]);
+        await VerifyUpdate("v3", ["a", "b"], ["b", "a"]);
+        await VerifyUpdate("v4", ["a", "c"], ["a"]);
+        await stream.Finish();
+
+        async Task VerifyUpdate(string version, string[] published, string[] expected)
+        {
+            var resources = published.Select(name => ResourceFixtures.EdsCluster(name)).ToArray();
+            await cache.SetSnapshotAsync("client", ResourceFixtures.Snapshot(version, (ResourceTypeUrls.Cluster, resources)));
+            var request = Request("", previousNonce, subscribed);
+            request.Node = new Node { Id = "client" };
+            request.VersionInfo = previousVersion;
+            stream.Input.Push(request);
+            var response = await stream.NextResponse();
+            Assert.Equal(version, response.VersionInfo);
+            Assert.Equal(expected, response.Resources.Select(payload => payload.Unpack<Envoy.Config.Cluster.V3.Cluster>().Name));
+            previousNonce = response.Nonce;
+            previousVersion = version;
+        }
+    }
+
+    [Fact]
     public async Task ExactSharedResponse_IsRejectedAfterSubscriptionChanges()
     {
         var cache = new SnapshotCache();

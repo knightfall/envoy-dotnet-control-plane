@@ -33,18 +33,22 @@ public sealed partial class SnapshotCache
             {
                 return Task.CompletedTask;
             }
+            var firstWrite = delivery.Start(cancellationToken);
             if (rest is null)
             {
-                return delivery.Start(cancellationToken);
+                return firstWrite;
             }
 
-            var tasks = new Task[rest.Count + 1];
-            tasks[0] = delivery.Start(cancellationToken);
-            for (int index = 0; index < rest.Count; index++)
+            List<Task>? pending = firstWrite.IsCompletedSuccessfully ? null : [firstWrite];
+            foreach (var additional in rest)
             {
-                tasks[index + 1] = rest[index].Start(cancellationToken);
+                var write = additional.Start(cancellationToken);
+                if (!write.IsCompletedSuccessfully)
+                {
+                    (pending ??= []).Add(write);
+                }
             }
-            return Task.WhenAll(tasks);
+            return pending is null ? Task.CompletedTask : Task.WhenAll(pending);
         }
     }
 }

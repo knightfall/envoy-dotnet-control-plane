@@ -16,7 +16,7 @@ internal sealed class SotwGrpcStream(SotwServer server, IHostApplicationLifetime
         logger.LogDebug("Discovery stream opened for type {TypeUrl}", typeUrl);
         try
         {
-            await server.StreamAsync(requests.ReadAllAsync(context.CancellationToken),
+            await server.StreamAsync(new GrpcRequestStream<DiscoveryRequest>(requests),
                 (response, token) => new ValueTask(responses.WriteAsync(response, token)), typeUrl,
                 new ResponseContext(context.CancellationToken, context));
         }

@@ -12,7 +12,7 @@ internal static class DeltaResponseSelection
     private static readonly ConditionalWeakTable<SnapshotDeltaResources, ConditionalWeakTable<SnapshotResourceVersions, SnapshotChanges>> snapshotChanges = new();
 
     internal static IDeltaResponse? Create(IResourceSnapshot snapshot, DeltaDiscoveryRequest request,
-        ISubscription subscription, bool replyIfEmpty, ResponseContext context)
+        ISubscription subscription, bool replyIfEmpty, ResponseContext context, bool streamOwned = false)
     {
         var resources = snapshot.GetResourcesAndTtl(request.TypeUrl);
         var prepared = (snapshot as Snapshot)?.GetDeltaResources(request.TypeUrl);
@@ -31,25 +31,31 @@ internal static class DeltaResponseSelection
 
         if (!subscription.IsWildcard && prepared is not null && hasOrdinalNames && subscription is DeltaSubscription named)
         {
-            if (named.HasOrderedSnapshotVersions && resend is null && known is SnapshotResourceVersions previous)
+            if (resend is null && named.OrderedSnapshotVersions is { } previous)
             {
                 var shared = GetSnapshotChanges(prepared, resources, previous);
                 if (shared.SameNamesInOrder)
                 {
                     return shared.Changes.IsEmpty && !replyIfEmpty ? null
                         : new RawDeltaResponse(request, snapshot.GetVersion(request.TypeUrl), shared.Changes.Added,
-                            shared.Changes.Removed, prepared.Versions, context, prepared, orderedSnapshotVersions: true);
+                            shared.Changes.Removed, WithPreviousOrder(prepared.Versions, known), context, prepared, orderedSnapshotVersions: true);
                 }
             }
 
             var changes = SelectNamed(resources, prepared.Versions, known, named.SubscribedResources, resend, out int retainedCount);
             if (changes.IsEmpty && !replyIfEmpty)
             {
+                // Only the session owns this subscription exclusively. Its reconnect request can
+                // already describe the complete snapshot before any response is due.
+                if (streamOwned && named.CanBorrowUnchangedVersions && retainedCount == known.Count && known.Count == prepared.Versions.Count)
+                {
+                    var unchanged = GetNamedVersions(prepared.Versions, known, changes, retainedCount);
+                    named.BorrowSnapshotVersions(unchanged, GetOrderedSnapshot(named, prepared.Versions, unchanged));
+                }
                 return null;
             }
             var returnedVersions = GetNamedVersions(prepared.Versions, known, changes, retainedCount);
-            bool ordered = ReferenceEquals(returnedVersions, prepared.Versions)
-                && named.SubscribedResources.SequenceEqual(returnedVersions.Keys, StringComparer.Ordinal);
+            bool ordered = GetOrderedSnapshot(named, prepared.Versions, returnedVersions) is not null;
             return new RawDeltaResponse(request, snapshot.GetVersion(request.TypeUrl), changes.Added, changes.Removed,
                 returnedVersions, context, prepared, ordered);
         }
@@ -110,7 +116,7 @@ internal static class DeltaResponseSelection
     }
 
     private static bool HasOrdinalNames(IReadOnlyDictionary<string, string> known) =>
-        known is SnapshotResourceVersions || (known is Dictionary<string, string> dictionary
+        known is SnapshotResourceVersions or OrderedDeltaVersions || (known is Dictionary<string, string> dictionary
             && dictionary.GetType() == typeof(Dictionary<string, string>)
             && (dictionary.Comparer == StringComparer.Ordinal || dictionary.Comparer == EqualityComparer<string>.Default));
 
@@ -159,14 +165,27 @@ internal static class DeltaResponseSelection
         return new Changes(changed ?? Changes.Empty.Added, removed ?? Changes.Empty.Removed);
     }
 
-    private static SnapshotResourceVersions GetNamedVersions(SnapshotResourceVersions versions, IReadOnlyDictionary<string, string> known,
-        Changes changes, int retainedCount)
+    private static SnapshotResourceVersions? GetOrderedSnapshot(DeltaSubscription named, SnapshotResourceVersions versions,
+        IReadOnlyDictionary<string, string> returned) =>
+        (ReferenceEquals(returned, versions) || returned is OrderedDeltaVersions)
+            && named.SubscribedResources.Count == versions.Count
+            && named.SubscribedResources.SequenceEqual(versions.Keys, StringComparer.Ordinal) ? versions : null;
+
+    private static IReadOnlyDictionary<string, string> WithPreviousOrder(SnapshotResourceVersions versions,
+        IReadOnlyDictionary<string, string> known) =>
+        known is OrderedDeltaVersions ordered ? ordered.WithVersions(versions) : versions;
+
+    private static IReadOnlyDictionary<string, string> GetNamedVersions(SnapshotResourceVersions versions,
+        IReadOnlyDictionary<string, string> known, Changes changes, int retainedCount)
     {
-        // Returned names determine the order of future removals. Borrow the full map only when that order agrees.
-        if ((known.Count == 0 && changes.Added.Count == versions.Count && changes.Added.Select(entry => entry.Key).SequenceEqual(versions.Keys, StringComparer.Ordinal))
-            || (retainedCount == known.Count && known.Count == versions.Count && known.Keys.SequenceEqual(versions.Keys, StringComparer.Ordinal)))
+        if (known.Count == 0 && changes.Added.Count == versions.Count)
         {
-            return versions;
+            return OrderedDeltaVersions.InOrder(versions, changes.Added.Select(entry => entry.Key));
+        }
+        if (retainedCount == known.Count && known.Count == versions.Count)
+        {
+            return known is OrderedDeltaVersions ordered
+                ? ordered.WithVersions(versions) : OrderedDeltaVersions.InOrder(versions, known.Keys);
         }
 
         var returned = new Dictionary<string, string>(known, StringComparer.Ordinal);

@@ -9,17 +9,20 @@ namespace Envoy.ControlPlane.Streams;
 public sealed class DeltaSubscription : ISubscription
 {
     private bool allowLegacyWildcard;
-    private readonly HashSet<string> subscribedResources = new(StringComparer.Ordinal);
-    private readonly HashSet<string> subscribedPrefixes = new(StringComparer.Ordinal);
+    private IReadOnlySet<string> subscribedResources = new HashSet<string>(StringComparer.Ordinal);
+    private HashSet<string>? subscribedPrefixes;
+    private bool removedExactNames;
+    private bool removedReturnedNames;
     private IReadOnlyDictionary<string, string> returnedResources;
     private HashSet<string>? resourcesToResend;
     private HashSet<string>? pendingWildcardResets;
     private long subscriptionCharacters;
     private long wildcardResetCharacters;
 
-    internal bool HasOrderedSnapshotVersions { get; private set; }
+    internal bool CanBorrowUnchangedVersions => returnedResources is Dictionary<string, string> && !removedReturnedNames;
+    internal SnapshotResourceVersions? OrderedSnapshotVersions { get; private set; }
 
-    internal long RetainedEntryCount => (long)subscribedResources.Count + subscribedPrefixes.Count + (pendingWildcardResets?.Count ?? 0);
+    internal long RetainedEntryCount => (long)subscribedResources.Count + (subscribedPrefixes?.Count ?? 0) + (pendingWildcardResets?.Count ?? 0);
     internal long RetainedCharacters => subscriptionCharacters + wildcardResetCharacters;
 
     /// <summary>Creates one type's initial state, including its first-request resource versions.</summary>
@@ -45,7 +48,7 @@ public sealed class DeltaSubscription : ISubscription
     public IReadOnlySet<string> SubscribedResources => subscribedResources;
 
     /// <inheritdoc/>
-    public IReadOnlySet<string> SubscribedPrefixes => subscribedPrefixes;
+    public IReadOnlySet<string> SubscribedPrefixes => subscribedPrefixes ??= new HashSet<string>(StringComparer.Ordinal);
 
     /// <inheritdoc/>
     public bool IsWildcard { get; private set; }
@@ -69,10 +72,13 @@ public sealed class DeltaSubscription : ISubscription
             allowLegacyWildcard = false;
         }
 
-        if (subscribed is { Count: > 0 } || unsubscribed is { Count: > 0 })
+        if (subscribed is not { Count: > 0 } && unsubscribed is not { Count: > 0 })
         {
-            HasOrderedSnapshotVersions = false;
+            return;
         }
+        OrderedSnapshotVersions = null;
+        var exact = subscribedResources as HashSet<string> ?? new HashSet<string>(subscribedResources, StringComparer.Ordinal);
+        subscribedResources = exact;
         foreach (string name in subscribed ?? [])
         {
             if (name == "*")
@@ -81,14 +87,14 @@ public sealed class DeltaSubscription : ISubscription
             }
             else if (name.EndsWith("/*", StringComparison.Ordinal))
             {
-                if (subscribedPrefixes.Add(name[..^1]))
+                if ((subscribedPrefixes ??= new HashSet<string>(StringComparer.Ordinal)).Add(name[..^1]))
                 {
                     subscriptionCharacters += name.Length - 1;
                 }
             }
             else
             {
-                if (subscribedResources.Add(name))
+                if (exact.Add(name))
                 {
                     subscriptionCharacters += name.Length;
                 }
@@ -106,7 +112,7 @@ public sealed class DeltaSubscription : ISubscription
             }
             else if (name.EndsWith("/*", StringComparison.Ordinal))
             {
-                if (subscribedPrefixes.Remove(name[..^1]))
+                if (subscribedPrefixes?.Remove(name[..^1]) == true)
                 {
                     subscriptionCharacters -= name.Length - 1;
                 }
@@ -127,13 +133,16 @@ public sealed class DeltaSubscription : ISubscription
                 else if (returnedResources.ContainsKey(name))
                 {
                     GetWritableReturnedResources().Remove(name);
+                    // Later wildcard resets can reuse the removed dictionary slots in reverse order.
+                    removedReturnedNames = true;
                     if (pendingWildcardResets?.Remove(name) == true)
                     {
                         wildcardResetCharacters -= name.Length;
                     }
                 }
-                if (subscribedResources.Remove(name))
+                if (exact.Remove(name))
                 {
+                    removedExactNames = true;
                     subscriptionCharacters -= name.Length;
                 }
             }
@@ -144,22 +153,36 @@ public sealed class DeltaSubscription : ISubscription
     /// <param name="resourceVersions">Resource versions from the delivered response.</param>
     public void SetReturnedResources(IReadOnlyDictionary<string, string> resourceVersions)
     {
-        HasOrderedSnapshotVersions = false;
+        OrderedSnapshotVersions = null;
         returnedResources = new Dictionary<string, string>(resourceVersions, StringComparer.Ordinal);
+        removedReturnedNames = false;
         ClearPendingChanges();
     }
 
     internal void SetReturnedResourcesFromResponse(IReadOnlyDictionary<string, string> resourceVersions, bool orderedSnapshotVersions = false)
     {
-        if (resourceVersions is SnapshotResourceVersions versions)
+        if (resourceVersions is SnapshotResourceVersions or OrderedDeltaVersions)
         {
-            returnedResources = versions;
-            HasOrderedSnapshotVersions = orderedSnapshotVersions;
+            var snapshot = resourceVersions is OrderedDeltaVersions ordered
+                ? ordered.Snapshot : (SnapshotResourceVersions)resourceVersions;
+            BorrowSnapshotVersions(resourceVersions, orderedSnapshotVersions ? snapshot : null);
             ClearPendingChanges();
         }
         else
         {
             SetReturnedResources(resourceVersions);
+        }
+    }
+
+    internal void BorrowSnapshotVersions(IReadOnlyDictionary<string, string> versions, SnapshotResourceVersions? ordered)
+    {
+        returnedResources = versions;
+        removedReturnedNames = false;
+        OrderedSnapshotVersions = ordered;
+        // A set with removed entries can reuse their slots on later additions. Keep that order.
+        if (ordered is not null && !removedExactNames)
+        {
+            subscribedResources = ordered.Names;
         }
     }
 

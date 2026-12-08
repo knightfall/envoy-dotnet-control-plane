@@ -2,6 +2,7 @@ using Envoy.Config.Listener.V3;
 using Envoy.Config.Route.V3;
 using Envoy.ControlPlane.Cache;
 using Envoy.ControlPlane.Resources;
+using Envoy.ControlPlane.Streams;
 using Envoy.ControlPlane.Tests.Support;
 using Google.Protobuf;
 using Google.Protobuf.WellKnownTypes;
@@ -63,6 +64,33 @@ public sealed class SnapshotResponseTests
         Assert.Equal("chosen", secondPayload.Unpack<RouteConfiguration>().Name);
         Assert.Equal(1, observed.Attempts);
         Assert.Equal(0, unrequested.Attempts);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task FullSelectionAndSparseSelection_ShareSerializationInEitherOrder(bool fullFirst)
+    {
+        var first = new ObservedResource(new RouteConfiguration { Name = "first" }, static () => { });
+        var last = new ObservedResource(new RouteConfiguration { Name = "last" }, static () => { });
+        var cache = new SnapshotCache();
+        await cache.SetSnapshotAsync("node", ResourceFixtures.Snapshot("v1", (ResourceTypeUrls.Route, [first, last])));
+        using var full = cache.CreateWatch(Request(ResourceTypeUrls.Route), new SotwSubscription(["first", "last"]));
+        using var sparse = cache.CreateWatch(Request(ResourceTypeUrls.Route), new SotwSubscription(["last"]));
+        var fullResponse = await full.Completion;
+        var sparseResponse = await sparse.Completion;
+        Assert.Equal(0, first.Attempts);
+        Assert.Equal(0, last.Attempts);
+
+        (fullFirst ? fullResponse : sparseResponse).GetDiscoveryResponse();
+        Assert.Equal(fullFirst ? 1 : 0, first.Attempts);
+        Assert.Equal(1, last.Attempts);
+        var selected = Assert.Single(sparseResponse.GetDiscoveryResponse().Resources);
+        var shared = fullResponse.GetDiscoveryResponse().Resources[1];
+        Assert.Same(shared.Value, selected.Value);
+        Assert.NotSame(shared, selected);
+        Assert.Equal(1, first.Attempts);
+        Assert.Equal(1, last.Attempts);
     }
 
     [Theory]

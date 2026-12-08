@@ -2,16 +2,19 @@ using System.Threading.Channels;
 
 namespace Envoy.ControlPlane.Cache;
 
-internal sealed class ResponseWatchRegistration<TResponse>(Lock gate, ChannelWriter<TResponse> responses, Action? release, bool streamWriter = false)
+internal class ResponseWatchRegistration<TResponse>(Lock gate, ChannelWriter<TResponse> responses, Action? release, bool streamWriter = false)
     : IDisposable, IAsyncDisposable where TResponse : IWatchResponse
 {
-    private CancellationTokenSource? cancellation = streamWriter ? null : new CancellationTokenSource();
+    private CancellationTokenSource? cancellation;
     private Task<bool>? delivery;
     private Task? disposal;
+
+    protected virtual void Release() => release?.Invoke();
 
     internal Task<bool> DeliverAsync(TResponse response, CancellationToken publication)
     {
         TaskCompletionSource<bool> completion;
+        CancellationToken watchToken;
         lock (gate)
         {
             if (disposal is not null)
@@ -22,53 +25,45 @@ internal sealed class ResponseWatchRegistration<TResponse>(Lock gate, ChannelWri
             {
                 return delivery;
             }
+            // Only the built-in streams supply these channels, with synchronous continuations disabled.
+            if (streamWriter)
+            {
+                if (publication.IsCancellationRequested)
+                {
+                    return Task.FromCanceled<bool>(publication);
+                }
+                if (responses.TryWrite(response))
+                {
+                    Release();
+                    return Task.FromResult(true);
+                }
+            }
+            watchToken = (cancellation ??= new CancellationTokenSource()).Token;
             completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             delivery = completion.Task;
         }
         // Register the in-flight write before calling the writer, which can synchronously reenter the cache.
-        _ = WriteAsync(response, publication, completion);
+        _ = WriteAsync(response, publication, watchToken, completion);
         return completion.Task;
     }
 
-    private async Task WriteAsync(TResponse response, CancellationToken publication, TaskCompletionSource<bool> completion)
+    private async Task WriteAsync(TResponse response, CancellationToken publication, CancellationToken watchToken,
+        TaskCompletionSource<bool> completion)
     {
         try
         {
-            if (streamWriter)
+            if (!streamWriter || publication.CanBeCanceled)
             {
-                if (Volatile.Read(ref disposal) is not null)
-                {
-                    completion.SetResult(false);
-                    return;
-                }
-                publication.ThrowIfCancellationRequested();
+                using var linked = CancellationTokenSource.CreateLinkedTokenSource(watchToken, publication);
+                await responses.WriteAsync(response, linked.Token);
             }
-            if (!streamWriter || !responses.TryWrite(response))
+            else
             {
-                CancellationToken watchToken;
-                lock (gate)
-                {
-                    if (streamWriter && disposal is not null)
-                    {
-                        completion.SetResult(false);
-                        return;
-                    }
-                    watchToken = (cancellation ??= new CancellationTokenSource()).Token;
-                }
-
-                if (!streamWriter || publication.CanBeCanceled)
-                {
-                    using var linked = CancellationTokenSource.CreateLinkedTokenSource(watchToken, publication);
-                    await responses.WriteAsync(response, linked.Token);
-                }
-                else
-                {
-                    await responses.WriteAsync(response, watchToken);
-                }
+                await responses.WriteAsync(response, watchToken);
             }
             lock (gate)
             {
-                release?.Invoke();
+                Release();
             }
             completion.SetResult(true);
         }
@@ -110,12 +105,12 @@ internal sealed class ResponseWatchRegistration<TResponse>(Lock gate, ChannelWri
             if (source is null && pending is not { IsCompleted: false })
             {
                 disposal = Task.CompletedTask;
-                release?.Invoke();
+                Release();
                 return;
             }
             completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             disposal = completion.Task;
-            release?.Invoke();
+            Release();
         }
         _ = DisposeCoreAsync(source, pending, completion);
     }

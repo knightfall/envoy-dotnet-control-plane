@@ -53,5 +53,30 @@ public sealed class ResourceCollection
         return new Selection(entries, new SnapshotResourceVersions(versions));
     }
 
-    internal sealed record Selection(ResourceEntry[] Entries, SnapshotResourceVersions Versions);
+    internal sealed class Selection(ResourceEntry[] entries, SnapshotResourceVersions versions)
+    {
+        private SnapshotResourceNames? previousNames;
+
+        internal ResourceEntry[] Entries { get; } = entries;
+        internal SnapshotResourceVersions Versions { get; } = versions;
+
+        internal bool MatchesNamesInOrder(IReadOnlySet<string> subscribed)
+        {
+            if (subscribed is not SnapshotResourceNames previous)
+            {
+                return subscribed.SequenceEqual(Versions.Keys, StringComparer.Ordinal);
+            }
+            if (ReferenceEquals(previous, Versions.Names) || ReferenceEquals(previous, Volatile.Read(ref previousNames)))
+            {
+                return true;
+            }
+            if (!previous.SequenceEqual(Versions.Keys, StringComparer.Ordinal))
+            {
+                return false;
+            }
+            // Fan-out usually compares one previous snapshot's names across the entire fleet.
+            Volatile.Write(ref previousNames, previous);
+            return true;
+        }
+    }
 }

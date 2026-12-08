@@ -112,9 +112,9 @@ public sealed partial class SnapshotCache
                 {
                     using (EnterSelection(node))
                     {
-                        if (node.Snapshot is { } snapshot && node.Status is { } info)
+                        if (node.Snapshot is { } snapshot && node.Status?.Watches is { Count: > 0 } watches)
                         {
-                            foreach (var watch in info.Watches.Values.ToArray())
+                            foreach (var watch in watches.Values.ToArray())
                             {
                                 if (CreateHeartbeat(snapshot, watch, context) is { } response)
                                 {

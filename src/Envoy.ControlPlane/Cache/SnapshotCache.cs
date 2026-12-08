@@ -125,13 +125,21 @@ public sealed partial class SnapshotCache : IConfigWatcher, IConfigFetcher
 
     private void SelectDeliveries(IResourceSnapshot snapshot, StatusInfo info, ResponseContext context, ref SelectedDeliveries deliveries)
     {
-        if (info.Watches.Count == 1)
+        if (info.Watches is not { Count: > 0 } watches)
         {
-            SelectDelivery(snapshot, info.Watches.Values.First(), context, ref deliveries);
+            return;
         }
-        else if (info.Watches.Count > 1)
+        if (watches.Count == 1)
         {
-            IEnumerable<PendingWatch> pending = info.Watches.Values;
+            foreach (var entry in watches)
+            {
+                SelectDelivery(snapshot, entry.Value, context, ref deliveries);
+                return;
+            }
+        }
+        else
+        {
+            IEnumerable<PendingWatch> pending = watches.Values;
             if (ads)
             {
                 pending = pending.OrderBy(watch => ResourceCatalog.GetResponseType(watch.Request.TypeUrl));
@@ -236,9 +244,8 @@ public sealed partial class SnapshotCache : IConfigWatcher, IConfigFetcher
                     }
                 }
                 long watchId = ++node.NextWatchId;
-                var registration = new ResponseWatchRegistration<ISotwResponse>(node.Gate, responses,
-                    () => RemoveWatch(node, info, watchId), streamWriter);
-                info.Watches.Add(watchId, new PendingWatch(request, subscription, registration));
+                var registration = new SotwWatchRegistration(this, node, watchId, responses, streamWriter);
+                (info.Watches ??= []).Add(watchId, new PendingWatch(request, subscription, registration));
                 if (subscription is not SotwSubscription)
                 {
                     info.ExtensionWatches++;
@@ -298,10 +305,10 @@ public sealed partial class SnapshotCache : IConfigWatcher, IConfigFetcher
         }
     }
 
-    private void RemoveWatch(NodeState node, StatusInfo info, long watchId)
+    private void RemoveWatch(NodeState node, long watchId)
     {
-        // The registration holds the node lock. A cleared watch cannot remove a replacement.
-        if (ReferenceEquals(node.Status, info) && info.Watches.Remove(watchId, out var watch))
+        // IDs belong to the node and continue increasing when its status is cleared and replaced.
+        if (node.Status is { Watches: { } watches } info && watches.Remove(watchId, out var watch))
         {
             if (watch.Subscription is not SotwSubscription)
             {
@@ -313,7 +320,7 @@ public sealed partial class SnapshotCache : IConfigWatcher, IConfigFetcher
 
     private void RemoveIdleStatus(NodeState node, StatusInfo info)
     {
-        if (info.Watches.Count == 0 && info.DeltaWatches.Count == 0 && node.Snapshot is null)
+        if (node.Snapshot is null && info.Watches is not { Count: > 0 } && info.DeltaWatches is not { Count: > 0 })
         {
             ClearStatus(node);
             RemoveIdleNode(node);
@@ -325,8 +332,8 @@ public sealed partial class SnapshotCache : IConfigWatcher, IConfigFetcher
         if (!node.Retired && node.Snapshot is null && node.Status is null && node.PublicationUsers == 0)
         {
             node.Retired = true;
-            nodes.TryRemove(node.Id, out _);
-            node.Publication.Dispose();
+            nodes.TryRemove(new KeyValuePair<string, NodeState>(node.Id, node));
+            node.Publication?.Dispose();
         }
     }
 
@@ -334,7 +341,7 @@ public sealed partial class SnapshotCache : IConfigWatcher, IConfigFetcher
     {
         internal string Id { get; } = id;
         internal Lock Gate { get; } = new();
-        internal SemaphoreSlim Publication { get; } = new(1, 1);
+        internal SemaphoreSlim? Publication { get; set; }
         internal int PublicationUsers { get; set; }
         internal bool Retired { get; set; }
         internal IResourceSnapshot? Snapshot { get; set; }
@@ -342,12 +349,18 @@ public sealed partial class SnapshotCache : IConfigWatcher, IConfigFetcher
         internal long NextWatchId { get; set; }
     }
 
-    private sealed record PendingWatch(DiscoveryRequest Request, ISubscription Subscription, ResponseWatchRegistration<ISotwResponse> Registration);
+    private sealed class SotwWatchRegistration(SnapshotCache cache, NodeState node, long watchId, ChannelWriter<ISotwResponse> responses, bool streamWriter)
+        : ResponseWatchRegistration<ISotwResponse>(node.Gate, responses, null, streamWriter)
+    {
+        protected override void Release() => cache.RemoveWatch(node, watchId);
+    }
+
+    private readonly record struct PendingWatch(DiscoveryRequest Request, ISubscription Subscription, SotwWatchRegistration Registration);
 
     private sealed class StatusInfo(Lock gate, Node? node) : IStatusInfo
     {
-        internal Dictionary<long, PendingWatch> Watches { get; } = new();
-        internal Dictionary<long, PendingDeltaWatch> DeltaWatches { get; } = new();
+        internal Dictionary<long, PendingWatch>? Watches { get; set; }
+        internal Dictionary<long, PendingDeltaWatch>? DeltaWatches { get; set; }
         internal int ExtensionWatches { get; set; }
         internal DateTimeOffset LastWatch { get; set; }
         internal DateTimeOffset LastDeltaWatch { get; set; }
@@ -368,7 +381,7 @@ public sealed partial class SnapshotCache : IConfigWatcher, IConfigFetcher
             {
                 lock (gate)
                 {
-                    return Watches.Count;
+                    return Watches?.Count ?? 0;
                 }
             }
         }
@@ -379,7 +392,7 @@ public sealed partial class SnapshotCache : IConfigWatcher, IConfigFetcher
             {
                 lock (gate)
                 {
-                    return DeltaWatches.Count;
+                    return DeltaWatches?.Count ?? 0;
                 }
             }
         }

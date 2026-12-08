@@ -16,7 +16,7 @@ internal sealed class DeltaGrpcStream(DeltaServer server, IHostApplicationLifeti
         logger.LogDebug("Delta discovery stream opened for type {TypeUrl}", typeUrl);
         try
         {
-            await server.StreamAsync(requests.ReadAllAsync(context.CancellationToken),
+            await server.StreamAsync(new GrpcRequestStream<DeltaDiscoveryRequest>(requests),
                 (response, token) => new ValueTask(responses.WriteAsync(response, token)), typeUrl,
                 new ResponseContext(context.CancellationToken, context));
         }
