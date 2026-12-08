@@ -92,7 +92,7 @@ The quick start uses cleartext HTTP/2 on loopback for local development. Before 
 | [Knightfall.Envoy.ControlPlane.AspNetCore](https://www.nuget.org/packages/Knightfall.Envoy.ControlPlane.AspNetCore) | Kestrel/gRPC adapters, DI registration, endpoint mapping, and optional HTTP gateway |
 | [Knightfall.Envoy.ControlPlane.Validation](https://www.nuget.org/packages/Knightfall.Envoy.ControlPlane.Validation) | Explicit optional evaluator with a separate dependency graph and declared validation scope |
 
-Package IDs use the `Knightfall.Envoy.ControlPlane` prefix; assembly names, C# namespaces, and protobuf identities retain their `Envoy.ControlPlane` names. See the [usage guide](docs/usage.md) for package references and examples.
+Package IDs use the `Knightfall.Envoy.ControlPlane` prefix; assembly names and C# namespaces retain their `Envoy.ControlPlane` names, and protobuf full names retain their original upstream identities. See the [usage guide](docs/usage.md) for package references and examples.
 
 ## Performance at a glance
 
@@ -109,16 +109,16 @@ Matched Linux x64 comparison against pinned `envoyproxy/go-control-plane` (`67c5
 - **512 MiB container sizing:** Keep **Server GC** (and test `DOTNET_GCConserveMemory=5`, which held peak cgroup memory at 354–368 MiB with 0.17%–0.57% GC pause time). Avoid Workstation GC for high-fan-out SotW (8.13% wall time paused).
 - **Tested scope:** Single-machine loopback plaintext ADS with a shared EDS snapshot; mTLS xDS fan-out, multi-family ADS churn, and multi-hour soaks are not yet benchmarked.
 
-See **[Performance and operational tuning](docs/performance.md)** for full tables, 4-minute soak metrics, GC pause traces, Kestrel backlog diagnostics, and caveats.
+See **[Performance and operational tuning](docs/performance.md)** for full tables, soak metrics, GC pause comparisons, Kestrel backlog diagnostics, and caveats.
 
 ## Production gotchas and compatibility
 
 Review these operational and protocol boundaries before deploying:
 
 - **Kestrel listen backlog on reconnect bursts:** Kestrel defaults to `Backlog = 512`, which overflowed during 1,000-client reconnect bursts (205 listen drops / SYN retransmits). Configure `builder.WebHost.UseSockets(o => o.Backlog = 4096)` and check Linux `net.core.somaxconn`. See [Reconnect bursts and listen backlog](docs/performance.md#reconnect-bursts-and-listen-backlog).
-- **Container memory limits and GC:** Always run with an explicit container memory limit (or `DOTNET_GCHeapHardLimit` with headroom for native/pooled buffers). Uncapped Server GC defers Gen2 compaction and can accumulate large heap fragmentation. See [Container memory and GC tuning](docs/performance.md#container-memory-and-gc-tuning).
+- **Container memory limits and GC:** Set an explicit container memory limit so .NET derives a bounded GC heap budget (for example, 384 MiB under a 512 MiB cgroup). If you also set `DOTNET_GCHeapHardLimit`, note that it caps only the managed GC heap—leave headroom inside the container memory limit for thread stacks, native allocations, and other non-GC process memory. Uncapped Server GC defers full collections and can hold substantial heap growth and fragmentation. See [Container memory and GC tuning](docs/performance.md#container-memory-and-gc-tuning).
 - **Retired-node cleanup:** Call `SnapshotCache.ClearSnapshot(nodeId)` only after a node's streams, watches, and pending publications finish. Clearing removes local cache state only—it sends no deletions to Envoy. See [Live updates, rollbacks and clearing](docs/usage.md#live-updates-rollbacks-and-clearing).
-- **Security and authentication:** `Node.Id` is a cache routing key, not an authenticated identity. Configure TLS and ASP.NET Core authorization on `MapEnvoyControlPlane()` and `MapEnvoyControlPlaneHttpGateway()`, and inspect `ServerCallContext.GetHttpContext().User` in callbacks. See [Security and authorization](src/Envoy.ControlPlane.AspNetCore/README.md#security-and-authorization).
+- **Security and authentication:** `Node.Id` is a cache routing key, not an authenticated identity. Configure TLS and ASP.NET Core authorization on `MapEnvoyControlPlane()` and `MapEnvoyControlPlaneHttpGateway()`. For streaming RPCs, inspect `ServerCallContext.GetHttpContext().User` in the stream-open callback (retaining per-stream auth state by stream ID until close; SotW response callbacks receive the cache publication context and Delta response callbacks receive no context); for unary Fetch, inspect it in the Fetch request callback. See [Security and authorization](src/Envoy.ControlPlane.AspNetCore/README.md#security-and-authorization).
 - **Immutable snapshots and explicit checks:** Retained protobuf messages and snapshot indexes must stay stable; publish replacement objects for updates. `SetSnapshotAsync` runs neither `EnsureConsistent()` nor optional schema validation, and returning does not mean Envoy ACKed or applied the config.
 - **Envoy 1.40.1 protocol behaviors:**
   - Default SotW CDS treats payload-free heartbeats as empty CDS state and removes clusters; use explicit caller-supplied Delta TTL envelopes if TTL refresh is required ([T23 report](docs/plan/T23-ROOT-ENVOY.md)).

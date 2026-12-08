@@ -4,8 +4,8 @@ This guide records measured xDS fan-out performance against pinned `envoyproxy/g
 
 ## Key takeaways
 
-- **Prefer Delta xDS for large or frequently changing resource sets.** In the matched 1,000-client named EDS benchmark, .NET Named Delta delivered a **13.93 ms** median batch update p99 (2.8x lower than Go's 38.88 ms) and **61.46 ms** server CPU per update (39% lower than Go's 101.46 ms), while allocating ~2.36 MiB/round versus ~13.93 MiB/round for Named SotW.
-- **Expect higher RSS than Go, and size containers explicitly.** Measured steady-state RSS on .NET was **227 MiB** (Named Delta) and **303 MiB** (Named SotW) versus Go's **115 MiB** and **127 MiB** for 1,000 streams. Uncapped Server GC defers Gen2 compaction and can hold substantial fragmentation until memory pressure triggers a full collection.
+- **Prefer Delta xDS for large or frequently changing resource sets.** In the matched 1,000-client named EDS trials (`2f6e641`), .NET Named Delta delivered a **13.93 ms** median batch update p99 (2.8x lower than Go's 38.88 ms) and **61.46 ms** server CPU per update (39% lower than Go's 101.46 ms). In the separate 4-minute .NET soak runs (`6200fce`), steady post-reconnect allocation was **2.36 MiB/round** for Named Delta versus **13.93 MiB/round** for Named SotW.
+- **Expect higher RSS than Go, and size containers explicitly.** Measured steady-state RSS on .NET in the matched trials was **227 MiB** (Named Delta) and **303 MiB** (Named SotW) versus Go's **115 MiB** and **127 MiB** for 1,000 streams. Uncapped Server GC defers full collections and can hold substantial heap growth and fragmentation.
 - **Keep Server GC and test `DOTNET_GCConserveMemory=5`.** Under a 512 MiB cgroup limit (swap disabled), Workstation GC spent **8.13%** of wall time paused on 1,000-client SotW (63 Gen2 collections). Default Server GC spent **1.07%**, and Server GC with `DOTNET_GCConserveMemory=5` spent **0.57%** (0.17% on Delta) while keeping peak cgroup usage at **354–368 MiB**.
 - **Raise Kestrel's socket listen backlog for large reconnect bursts.** Kestrel defaults to `Backlog = 512`. In 1,000-client reconnect trials, backlog 512 reproduced 205 kernel listen overflows and SYN retransmits (1,095 ms p99); raising `Backlog` to 4,096 (with matching `net.core.somaxconn`) recorded zero overflows across all trials.
 - **Retire idle nodes explicitly.** After a node's streams, watches, and pending publications finish, call `SnapshotCache.ClearSnapshot(nodeId)` to release its cached snapshot and status.
@@ -40,13 +40,15 @@ Measured rounds exceeding the 250 ms publication cadence:
 - **Named Delta:** Go `0/144`, .NET `0/144`.
 - **Named SotW:** Go `0/144`, .NET `1/144`.
 
-## Four-minute soak and reconnect fan-out
+## Soak runs and reconnect fan-out
 
-To test sustained memory behavior across repeated fleet reconnects, 4-minute soaks ran 1,000 clients against one shared 100-resource EDS snapshot for 960 update rounds (250 ms cadence), reconnecting all clients every 120 rounds, followed by connected/disconnected GC checkpoints, node churn, and independent snapshots.
+To test sustained memory behavior across repeated fleet reconnects, single-run soaks drove 1,000 clients against one shared 100-resource EDS snapshot at 250 ms intervals, reconnecting all clients every 120 rounds, followed by connected/disconnected GC checkpoints, node churn, and independent snapshots. Uncapped soaks ran for 960 rounds (~4 minutes); 512 MiB cgroup-capped soaks ran for 360 rounds (~90 seconds). Baselines are the archived same-host runs (not interleaved with the candidate).
 
-Prior to PR #154 (`ee34c2a`), clients that reconnected with a different enumeration order of the same subscribed resource names fell off the shared Delta version-map fast path and copied per-stream version state on every subsequent update. Commit `6200fce` (shipped with PR #154 at `2f6e641`) preserves shared canonical version maps across shuffled reconnects while keeping client removal wire order, shares matching exact subscription name lists, and indexes full SotW payload bytes.
+Prior to PR #154 (`ee34c2a`), clients that reconnected with `DeltaDiscoveryRequest.InitialResourceVersions` (`initial_resource_versions`) in a different key enumeration order from the snapshot's canonical order fell off the shared Delta version-map fast path and copied per-stream version state on every subsequent update. Commit `6200fce` (shipped with PR #154 at `2f6e641`) preserves shared canonical version maps across shuffled `initial_resource_versions` reconnects while keeping client removal wire order, shares matching exact subscription name lists, and indexes full SotW payload bytes.
 
 ### Uncapped four-minute soak
+
+960 update rounds (~242 seconds), reconnect every 120 rounds:
 
 | Protocol | Revision | Allocation before to after reconnect (MiB/round) | Batch p99 before to after (ms) | CPU (ms/update) | Live heap diff (KiB/stream) | Peak sampled steady RSS (MiB) | Late rounds |
 |---|---|---|---|---:|---:|---:|---:|
@@ -55,7 +57,9 @@ Prior to PR #154 (`ee34c2a`), clients that reconnected with a different enumerat
 | Named SotW | `ee34c2a` (PR #153) | 14.34 -> 14.34 | 106.94 -> 109.14 | 177.40 | 56.44 | 683.88 | 1 |
 | Named SotW | `6200fce` (PR #154) | 13.93 -> 13.93 | 109.45 -> 112.60 | 173.80 | 45.87 | 528.30 | 2 |
 
-### Capped 512 MiB four-minute soak with Server GC
+### Capped 512 MiB 90-second soak with Server GC
+
+360 update rounds (~91 seconds), OS-enforced 512 MiB cgroup limit with swap disabled (384 MiB default GC heap budget), reconnect every 120 rounds:
 
 | Protocol | Revision | Allocation before to after reconnect (MiB/round) | Batch p99 before to after (ms) | CPU (ms/update) | Live heap diff (KiB/stream) | Peak sampled steady RSS (MiB) | Late rounds |
 |---|---|---|---|---:|---:|---:|---:|
@@ -81,13 +85,13 @@ Under a 512 MiB OS-enforced cgroup limit with swap disabled (360 rounds, 1,000 c
 
 Peak cgroup memory spans all soak phases including independent snapshots; pause time spans warm idle through the final update.
 
-In a separate traced replay of the 512 MiB Workstation GC SotW workload, 723 small-object-heap suspensions occurred over 91.51 seconds (633 Gen1, 60 Gen2), with a median suspension of 20.25 ms, p95 of 44.96 ms, p99 of 48.51 ms, and max of 62.28 ms, overlapping every measured round before its p99 ACK. Tracing itself inflated cumulative pause time to 16.45 seconds and introduced 2 late rounds (the untraced run had 7.40 seconds over 90.97 seconds and 0 late rounds), so individual suspension durations describe the traced replay only.
+In a separate traced replay of the 512 MiB Workstation GC SotW workload, 723 small-object-heap suspensions occurred over 91.51 seconds (30 Gen0, 633 Gen1, 60 Gen2), with a median suspension of 20.25 ms, p95 of 44.96 ms, p99 of 48.51 ms, and max of 62.28 ms, overlapping every measured round before its p99 ACK. That traced repeat recorded 16.45 seconds of cumulative pause time (17.98% of elapsed time) and 2 late rounds, compared with 7.40 seconds (8.13%) over 90.97 seconds and 0 late rounds in the untraced matrix run despite similar allocations and collection counts (723 vs 724). Because a single traced repeat cannot separate instrumentation overhead from run-to-run variance, individual suspension durations describe the traced replay only.
 
 ### Practical GC and container sizing guidance
 
 1. **Start with Server GC** (the ASP.NET Core default) and leave GC mode under application control.
-2. **Set explicit container memory limits.** Without a memory limit, Server GC avoids Gen2 compaction while host RAM is plentiful. In an earlier uncapped extended Delta soak, full GC count did not advance from rounds 240 to 860, allowing heap size to reach 467.92 MiB (including 385.43 MiB of fragmentation) before a Gen2 collection at round 900 dropped it to 83.85 MiB.
-3. **Leave non-heap headroom if setting `DOTNET_GCHeapHardLimit`.** Account for native memory, thread stacks, Kestrel pooled buffers, and runtime overhead inside the container memory limit. See [.NET GC configuration settings](https://learn.microsoft.com/en-us/dotnet/core/runtime-config/garbage-collector).
+2. **Set explicit container memory limits.** Inside a cgroup memory limit, .NET automatically derives a default GC heap budget (384 MiB under the 512 MiB limit tested above). Without a container limit, Server GC defers full collections while host RAM is plentiful: in the archived uncapped extended Delta soak, full GC count remained unchanged at 6 from rounds 240 through 860, increased to 7 by round 880 with a last-GC heap size of 467.92 MiB including 385.43 MiB of fragmentation, and reported a last-GC heap size of 83.85 MiB by round 900 (with full GC count still 7).
+3. **Distinguish container limits from `DOTNET_GCHeapHardLimit`.** `DOTNET_GCHeapHardLimit` caps only the managed GC heap, not total process memory. If you override it explicitly inside a container, leave room in the container memory limit for thread stacks, native allocations, and other non-GC process memory. See [.NET GC heap hard limit](https://learn.microsoft.com/en-us/dotnet/core/runtime-config/garbage-collector#heap-hard-limit).
 4. **Test `DOTNET_GCConserveMemory=5` against your ACK SLOs.** In the 512 MiB trials above, it lowered peak cgroup memory from 394 to 368 MiB (SotW) and 362 to 354 MiB (Delta) while also reducing cumulative pause time.
 5. **Expect pooled I/O memory to remain after disconnects.** Kestrel retains pooled buffers across bursts (measured at 7.39 MiB after Delta disconnect and 18.49 MiB after SotW disconnect in the archived 512 MiB runs), so RSS does not return immediately to process-startup baseline when proxies disconnect.
 
@@ -130,7 +134,7 @@ Expect higher CPU and occasional tail latency during initial process startup whi
 
 ## Memory footprint and node lifecycle
 
-- **Why Delta allocates far less than SotW.** On each update of a 100-resource EDS snapshot, Delta sends only changed resources and shares canonical version maps across streams (~2.36 MiB/round across 1,000 clients). SotW re-encodes and sends the full subscribed resource set per stream and retains each watch's originating `DiscoveryRequest` resource-name list for `ISotwCallbacks.OnStreamResponseAsync` parity (~13.93 MiB/round and ~5.4 KiB/stream extra live heap over Delta).
+- **Why Delta allocates far less than SotW.** On each update of a 100-resource EDS snapshot in the 4-minute soak runs, Delta sent only changed resources and shared canonical version maps across streams (~2.36 MiB/round post-reconnect across 1,000 clients). SotW re-encoded and sent the full subscribed resource set per stream and retained each watch's originating `DiscoveryRequest` resource-name list for `ISotwCallbacks.OnStreamResponseAsync` parity (~13.93 MiB/round and ~5.4 KiB/stream extra live heap over Delta).
 - **Clear retired node keys.** `SnapshotCache` holds each node's latest snapshot and status until cleared. When a node is retired, allow its streams, watches, and in-flight publications to finish, then call `cache.ClearSnapshot(nodeId)`. Do not call `ClearSnapshot` on an active proxy expecting Envoy to delete resources; it sends no xDS deletion responses. See [Live updates, rollbacks and clearing](usage.md#live-updates-rollbacks-and-clearing).
 - **Per-node publication isolation.** Unlike pinned Go's cache-wide publication lock, `SnapshotCache` coordinates snapshot publications and heartbeat refreshes per cache key. A slow consumer or cold Delta version preparation on one node key does not stall publications to independent node keys.
 - **Kestrel HTTP/2 defaults.** Kestrel's default `MaxStreamsPerConnection` is 100 streams per TCP connection (not a limit of 100 Envoys—each Envoy typically opens one or a few ADS/xDS streams on its own connection). See [gRPC and Kestrel transport validation](plan/GRPC-KESTREL-VALIDATION.md#defaults-and-configuration-differences) for the full comparison of grpc-go and Kestrel defaults (4 MiB receive limit, 32 KiB header limits, keepalive settings, and receive windows).
@@ -140,9 +144,9 @@ Expect higher CPU and occasional tail latency during initial process startup whi
 Qualify every benchmark result by its tested scope:
 
 - **Single-machine loopback plaintext ADS.** The matched Go vs .NET trials ran on one Linux x64 host over loopback without TLS, mTLS, authentication middleware, or WAN latency. Three paired trials provide an observed range for this workload, not a deployment capacity guarantee or SLA.
-- **Shared EDS snapshot shape.** Both the matched trials and 4-minute soaks used 1,000 clients sharing one 100-resource EDS snapshot with one changed endpoint per round.
+- **Shared EDS snapshot shape.** Both the matched trials and soak runs used 1,000 clients sharing one 100-resource EDS snapshot with one changed endpoint per round.
 - **Workloads not yet benchmarked at fleet scale:**
-  - **TLS and mTLS xDS fan-out** (note: the earlier transport-only micro-probe in [GRPC-KESTREL-VALIDATION.md](plan/GRPC-KESTREL-VALIDATION.md) measured synthetic 1- and 16-stream payloads without xDS cache overhead and observed 14–27% lower TLS 1.2/1.3 throughput on Kestrel versus `grpc-go`, while plaintext matched or exceeded `grpc-go`).
+  - **TLS and mTLS xDS fan-out** (note: the earlier transport-only micro-probe in [GRPC-KESTREL-VALIDATION.md](plan/GRPC-KESTREL-VALIDATION.md) measured synthetic 1- and 16-stream payloads without xDS cache overhead and observed plaintext throughput ranging from 5.5% below to 14.5% above `grpc-go`, alongside 14.1–26.0% lower TLS 1.2 and 15.2–27.1% lower TLS 1.3 throughput).
   - **Multi-family ADS** (LDS + RDS + CDS + EDS) with resource removals, partial subscriptions, and high churn across independent per-node snapshots.
   - **Slow-consumer backpressure** at fleet scale and **multi-hour continuous memory soaks**.
 - **Runtime and AOT boundaries.** All measurements used .NET 10 JIT (`net10.0`) on Kestrel. Trimming and Native AOT are not verified or supported for these packages.
