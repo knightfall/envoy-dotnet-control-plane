@@ -240,7 +240,7 @@ internal sealed partial class SotwSession(IConfigWatcher cache, ISotwCallbacks? 
         // Custom caches may share the envelope; generated cloning shares immutable payload bytes.
         var outgoing = materialized.Clone();
         outgoing.Nonce = (++nonce).ToString(CultureInfo.InvariantCulture);
-        current.Subscription.SetReturnedResources(response.ReturnedResources);
+        current.Subscription.SetReturnedResourcesFromResponse(response.ReturnedResources);
         current.Nonce = outgoing.Nonce;
         if (callbacks is not null)
         {

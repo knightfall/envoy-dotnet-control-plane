@@ -1,4 +1,5 @@
 using Envoy.Config.Listener.V3;
+using Envoy.Config.Route.V3;
 using Envoy.ControlPlane.Cache;
 using Envoy.ControlPlane.Resources;
 using Envoy.ControlPlane.Tests.Support;
@@ -33,6 +34,35 @@ public sealed class SnapshotResponseTests
         Assert.Equal("listener", StringValue.Parser.ParseFrom(payload.Value).Value);
         Assert.Same(discovery, response.GetDiscoveryResponse());
         Assert.Equal(1, message.Writes);
+    }
+
+    [Fact]
+    public async Task SnapshotWatches_ShareOnlySelectedPayloadBytesAcrossResponses()
+    {
+        var cache = new SnapshotCache();
+        var observed = new ObservedResource(new RouteConfiguration { Name = "chosen" }, static () => { });
+        var unrequested = new ThrowingResource(new InvalidOperationException("unrequested resource"));
+        var snapshot = ResourceFixtures.Snapshot("v1", (ResourceTypeUrls.Route, [observed, unrequested]));
+        await cache.SetSnapshotAsync("first", snapshot);
+        await cache.SetSnapshotAsync("second", snapshot);
+        using var first = cache.CreateWatch(Request(ResourceTypeUrls.Route, nodeId: "first"), Subscription(["chosen"]));
+        using var second = cache.CreateWatch(Request(ResourceTypeUrls.Route, nodeId: "second"), Subscription(["chosen"]));
+        var firstResponse = await first.Completion;
+        var secondResponse = await second.Completion;
+        Assert.Equal(0, observed.Attempts);
+
+        var token = TestContext.Current.CancellationToken;
+        var responses = await Task.WhenAll(Task.Run(firstResponse.GetDiscoveryResponse, token),
+            Task.Run(secondResponse.GetDiscoveryResponse, token));
+
+        var firstPayload = Assert.Single(responses[0].Resources);
+        var secondPayload = Assert.Single(responses[1].Resources);
+        Assert.NotSame(responses[0], responses[1]);
+        Assert.NotSame(firstPayload, secondPayload);
+        Assert.Same(firstPayload.Value, secondPayload.Value);
+        Assert.Equal("chosen", secondPayload.Unpack<RouteConfiguration>().Name);
+        Assert.Equal(1, observed.Attempts);
+        Assert.Equal(0, unrequested.Attempts);
     }
 
     [Theory]
@@ -97,6 +127,11 @@ public sealed class SnapshotResponseTests
         Assert.Same(failure, Assert.Throws<InvalidOperationException>(response.GetDiscoveryResponse));
         Assert.Equal(1, resource.Attempts);
         Assert.Equal("v1", response.ResponseVersion);
+
+        using var retryWatch = cache.CreateWatch(Request(ResourceTypeUrls.Listener), Subscription(wildcard: true));
+        var retry = await retryWatch.Completion;
+        Assert.Same(failure, Assert.Throws<InvalidOperationException>(retry.GetDiscoveryResponse));
+        Assert.Equal(2, resource.Attempts);
     }
 
 }

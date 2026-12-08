@@ -106,6 +106,32 @@ public sealed class SotwResponseTests
     }
 
     [Fact]
+    public async Task SnapshotResponseMetadata_RemainsStableAfterStreamNarrowsItsSubscription()
+    {
+        var cache = new SnapshotCache();
+        await cache.SetSnapshotAsync("client", ResourceFixtures.Snapshot("v1",
+            (ResourceTypeUrls.Cluster, [ResourceFixtures.EdsCluster("a"), ResourceFixtures.EdsCluster("b")])));
+        await using var stream = new StreamHarness();
+        stream.Start(ResourceTypeUrls.Cluster);
+        var request = Request(type: "", names: ["a", "b"]);
+        request.Node = new Node { Id = "client" };
+        stream.Input.Push(request);
+        var firstWatch = await stream.NextWatch();
+        using var snapshotWatch = cache.CreateWatch(firstWatch.Request, firstWatch.Subscription);
+        var response = await snapshotWatch.Completion;
+        firstWatch.Watch.Respond(response);
+        var delivered = await stream.NextResponse();
+        Assert.Same(response.ReturnedResources, firstWatch.Subscription.ReturnedResources);
+
+        stream.Input.Push(Request(type: "", nonce: delivered.Nonce, names: ["b"]));
+        var replacement = await stream.NextWatch();
+        Assert.Equal("b", Assert.Single(replacement.Subscription.ReturnedResources).Key);
+        Assert.Equal("v1", response.ReturnedResources["a"]);
+        Assert.Equal("v1", response.ReturnedResources["b"]);
+        await stream.Finish();
+    }
+
+    [Fact]
     public async Task Nack_RedeliversCurrentSnapshotWithoutRollbackAndCallbacksCanPublish()
     {
         var cache = new SnapshotCache();

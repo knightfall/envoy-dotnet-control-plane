@@ -100,6 +100,25 @@ public sealed class DeltaCacheTests
         Assert.Empty(removed.ReturnedResources);
     }
 
+    [Fact]
+    public async Task NamedSelection_NormalizesCustomReturnedNamesBeforeComparing()
+    {
+        var cache = new SnapshotCache();
+        var snapshot = Routes("v1", new RouteConfiguration { Name = "a" });
+        snapshot.ConstructVersionMap();
+        string version = snapshot.GetVersionMap(ResourceTypeUrls.Route)!["a"];
+        var known = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["A"] = version };
+        await cache.SetSnapshotAsync("node", snapshot);
+        using var watch = cache.CreateDeltaWatch(DeltaRequest("accepted"), Subscription(["a"], returned: known));
+        Assert.True(watch.Completion.IsCompletedSuccessfully);
+        var response = await watch.Completion;
+        var wire = response.GetDeltaDiscoveryResponse();
+        Assert.Equal("a", Assert.Single(wire.Resources).Name);
+        Assert.Equal("A", Assert.Single(wire.RemovedResources));
+        Assert.Equal("a", Assert.Single(response.ReturnedResources).Key);
+        Assert.Equal("A", Assert.Single(known).Key);
+    }
+
     [Theory]
     [InlineData("")]
     [InlineData("accepted")]
