@@ -1,4 +1,5 @@
 using Envoy.ControlPlane.Cache;
+using Envoy.ControlPlane.Resources;
 
 namespace Envoy.ControlPlane.Streams;
 
@@ -9,7 +10,7 @@ public sealed class SotwSubscription : ISubscription
     private string[]? previousNames;
     private HashSet<string> subscribedResources = new(StringComparer.Ordinal);
     private HashSet<string> subscribedPrefixes = new(StringComparer.Ordinal);
-    private Dictionary<string, string> returnedResources = new(StringComparer.Ordinal);
+    private IReadOnlyDictionary<string, string> returnedResources = new Dictionary<string, string>(StringComparer.Ordinal);
 
     /// <summary>Creates the initial subscription, including legacy empty-as-wildcard behavior.</summary>
     /// <param name="subscribed">The initial full resource-name list; null is an empty request.</param>
@@ -84,7 +85,7 @@ public sealed class SotwSubscription : ISubscription
         {
             return false;
         }
-        // Reordered or duplicate names still follow the original selection path.
+        // Compare the exact sequence so reordered input follows the original selection path.
         for (int index = 0; index < previous.Length; index++)
         {
             if (previous[index] != currentNames[index])
@@ -109,13 +110,19 @@ public sealed class SotwSubscription : ISubscription
                 (removed ??= []).Add(name);
             }
         }
-        if (removed is not null)
+        if (removed is null)
         {
-            foreach (string name in removed)
-            {
-                returnedResources.Remove(name);
-            }
+            return;
         }
+
+        // A response can still use an internally shared map for stale-response filtering.
+        var writable = returnedResources as Dictionary<string, string>
+            ?? new Dictionary<string, string>(returnedResources, StringComparer.Ordinal);
+        foreach (string name in removed)
+        {
+            writable.Remove(name);
+        }
+        returnedResources = writable;
     }
 
     /// <summary>Copies returned metadata into the stream's mutable bookkeeping.</summary>
@@ -123,6 +130,18 @@ public sealed class SotwSubscription : ISubscription
     public void SetReturnedResources(IReadOnlyDictionary<string, string> resourceVersions)
     {
         returnedResources = new Dictionary<string, string>(resourceVersions, StringComparer.Ordinal);
+    }
+
+    internal void SetReturnedResourcesFromResponse(IReadOnlyDictionary<string, string> resourceVersions)
+    {
+        if (resourceVersions is SnapshotResourceVersions owned)
+        {
+            returnedResources = owned;
+        }
+        else
+        {
+            SetReturnedResources(resourceVersions);
+        }
     }
 
     /// <summary>Checks that all returned names still match the current subscription.</summary>

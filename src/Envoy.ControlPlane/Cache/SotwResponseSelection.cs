@@ -108,7 +108,7 @@ internal static class SotwResponseSelection
                 }
             }
         }
-        return (new RawSotwResponse(request, version, selected, returned, context,
+        return (new RawSotwResponse(request, version, selected, new SnapshotResourceVersions(returned), context,
             payloads: (snapshot as Snapshot)?.GetSotwPayloads()), false);
     }
 }
