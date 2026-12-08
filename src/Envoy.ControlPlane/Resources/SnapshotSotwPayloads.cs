@@ -7,6 +7,10 @@ internal sealed class SnapshotSotwPayloads
 {
     /// <summary>Weak keys let lazy responses retain selected entries without retaining the rest of the snapshot.</summary>
     private readonly ConditionalWeakTable<ResourceEntry, Payload> payloads = new();
+    private readonly ConditionalWeakTable<ResourceEntry[], ByteString?[]> fullSelections = new();
+
+    internal ByteString?[] GetFullSelection(ResourceEntry[] entries) =>
+        fullSelections.GetValue(entries, static selected => new ByteString?[selected.Length]);
 
     internal ByteString Get(ResourceEntry entry) =>
         payloads.GetValue(entry, static _ => new Payload()).Get(entry.Resource);

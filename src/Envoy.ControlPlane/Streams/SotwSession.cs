@@ -51,15 +51,14 @@ internal sealed partial class SotwSession(IConfigWatcher cache, ISotwCallbacks? 
     private async Task ProcessAsync(Func<DiscoveryResponse, CancellationToken, ValueTask> send,
         string typeUrl, CancellationToken cancellationToken)
     {
-        Task canceled = Task.Delay(Timeout.Infinite, cancellationToken);
-        var candidates = new List<Task> { canceled, receive! };
+        var candidates = new List<Task> { receive! };
         var pendingWatches = new List<TypeWatch>();
         while (!cancellationToken.IsCancellationRequested)
         {
-            candidates[1] = receive!;
-            if (candidates.Count > 2)
+            candidates[0] = receive!;
+            if (candidates.Count > 1)
             {
-                candidates.RemoveRange(2, candidates.Count - 2);
+                candidates.RemoveRange(1, candidates.Count - 1);
             }
             pendingWatches.Clear();
             if (orderedResponses is not null)
@@ -81,7 +80,19 @@ internal sealed partial class SotwSession(IConfigWatcher cache, ISotwCallbacks? 
             int selected = SelectReady(candidates);
             if (selected < 0)
             {
-                await Task.WhenAny(candidates);
+                // Each pending read observes session cancellation. Most streams wait on one watch.
+                switch (candidates.Count)
+                {
+                    case 1:
+                        await receive!;
+                        break;
+                    case 2:
+                        await Task.WhenAny(candidates[0], candidates[1]);
+                        break;
+                    default:
+                        await Task.WhenAny(candidates);
+                        break;
+                }
                 selected = SelectReady(candidates);
             }
             if (cancellationToken.IsCancellationRequested)
@@ -89,10 +100,6 @@ internal sealed partial class SotwSession(IConfigWatcher cache, ISotwCallbacks? 
                 return;
             }
             if (selected == 0)
-            {
-                return;
-            }
-            if (selected == 1)
             {
                 if (!await receive!)
                 {
@@ -122,7 +129,7 @@ internal sealed partial class SotwSession(IConfigWatcher cache, ISotwCallbacks? 
             }
             else
             {
-                var watch = pendingWatches[selected - 2];
+                var watch = pendingWatches[selected - 1];
                 Task<bool> pending = watch.Pending!;
                 if (pending.IsCanceled)
                 {
@@ -266,7 +273,7 @@ internal sealed partial class SotwSession(IConfigWatcher cache, ISotwCallbacks? 
             ? raw.BuildFreshResponse()
             : response.GetDiscoveryResponse()?.Clone() ?? throw new InvalidOperationException("Missing discovery response");
         outgoing.Nonce = (++nonce).ToString(CultureInfo.InvariantCulture);
-        current.Subscription.SetReturnedResourcesFromResponse(response.ReturnedResources, cache is SnapshotCache && response is RawSotwResponse);
+        current.Subscription.SetReturnedResourcesFromResponse(response, cache is SnapshotCache && response is RawSotwResponse);
         current.Nonce = outgoing.Nonce;
         if (callbacks is not null)
         {

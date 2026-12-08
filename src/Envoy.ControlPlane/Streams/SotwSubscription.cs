@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using Envoy.ControlPlane.Cache;
 using Envoy.ControlPlane.Resources;
 
@@ -7,10 +8,10 @@ namespace Envoy.ControlPlane.Streams;
 public sealed class SotwSubscription : ISubscription
 {
     private bool allowLegacyWildcard;
-    private string[]? previousNames;
-    private HashSet<string> subscribedResources = new(StringComparer.Ordinal);
-    private HashSet<string> subscribedPrefixes = new(StringComparer.Ordinal);
-    private IReadOnlyDictionary<string, string> returnedResources = new Dictionary<string, string>(StringComparer.Ordinal);
+    private IReadOnlyList<string>? previousNames;
+    private IReadOnlySet<string> subscribedResources = FrozenSet<string>.Empty;
+    private IReadOnlySet<string> subscribedPrefixes = FrozenSet<string>.Empty;
+    private IReadOnlyDictionary<string, string> returnedResources = FrozenDictionary<string, string>.Empty;
 
     internal bool ReturnedNamesValidated { get; private set; }
 
@@ -59,8 +60,8 @@ public sealed class SotwSubscription : ISubscription
             allowLegacyWildcard = false;
         }
 
-        var exact = new HashSet<string>(StringComparer.Ordinal);
-        var prefixes = new HashSet<string>(StringComparer.Ordinal);
+        HashSet<string>? exact = null;
+        HashSet<string>? prefixes = null;
         bool wildcard = false;
         foreach (string name in names)
         {
@@ -70,28 +71,28 @@ public sealed class SotwSubscription : ISubscription
             }
             else if (name.EndsWith("/*", StringComparison.Ordinal))
             {
-                prefixes.Add(name[..^1]);
+                (prefixes ??= new HashSet<string>(StringComparer.Ordinal)).Add(name[..^1]);
             }
             else
             {
-                exact.Add(name);
+                (exact ??= new HashSet<string>(StringComparer.Ordinal)).Add(name);
             }
         }
         IsWildcard = wildcard;
-        subscribedResources = exact;
-        subscribedPrefixes = prefixes;
+        subscribedResources = (IReadOnlySet<string>?)exact ?? FrozenSet<string>.Empty;
+        subscribedPrefixes = (IReadOnlySet<string>?)prefixes ?? FrozenSet<string>.Empty;
         previousNames = names;
         PruneReturnedResources();
     }
 
     private bool HasSameNames(IReadOnlyList<string> currentNames)
     {
-        if (previousNames is not { } previous || previous.Length != currentNames.Count)
+        if (previousNames is not { } previous || previous.Count != currentNames.Count)
         {
             return false;
         }
         // Compare the exact sequence so reordered input follows the original selection path.
-        for (int index = 0; index < previous.Length; index++)
+        for (int index = 0; index < previous.Count; index++)
         {
             if (previous[index] != currentNames[index])
             {
@@ -140,16 +141,27 @@ public sealed class SotwSubscription : ISubscription
         ReturnedNamesValidated = false;
     }
 
-    internal void SetReturnedResourcesFromResponse(IReadOnlyDictionary<string, string> resourceVersions, bool namesValidated = false)
+    internal void SetReturnedResourcesFromResponse(ISotwResponse response, bool namesValidated)
     {
-        if (resourceVersions is SnapshotResourceVersions owned)
+        var versions = response.ReturnedResources;
+        if (versions is SnapshotResourceVersions owned)
         {
             returnedResources = owned;
             ReturnedNamesValidated = namesValidated;
+            if (response is RawSotwResponse raw && raw.ExactSubscription is not null
+                && ReferenceEquals(raw.ExactSubscription, subscribedResources) && !IsWildcard && subscribedPrefixes.Count == 0)
+            {
+                // A request with duplicate names still needs its original sequence for ACK comparison.
+                if (previousNames?.Count == subscribedResources.Count)
+                {
+                    previousNames = owned.Names;
+                }
+                subscribedResources = owned.Names;
+            }
         }
         else
         {
-            SetReturnedResources(resourceVersions);
+            SetReturnedResources(versions);
         }
     }
 

@@ -45,6 +45,7 @@ public sealed partial class SnapshotCache
     private async ValueTask<NodeState> EnterPublicationAsync(string nodeId, CancellationToken cancellationToken)
     {
         NodeState node;
+        SemaphoreSlim publication;
         while (true)
         {
             node = nodes.GetOrAdd(nodeId, static id => new NodeState(id));
@@ -53,6 +54,12 @@ public sealed partial class SnapshotCache
                 if (!node.Retired)
                 {
                     node.PublicationUsers++;
+                    if (node.PublicationUsers == 1 && node.Publication is null)
+                    {
+                        return node;
+                    }
+                    // The first contender creates a closed semaphore. The current publisher opens it on exit.
+                    publication = node.Publication ??= new SemaphoreSlim(0, 1);
                     break;
                 }
             }
@@ -61,29 +68,27 @@ public sealed partial class SnapshotCache
         try
         {
             // An uncontended setter retains the install-before-cancellation behavior.
-            if (!node.Publication.Wait(0))
+            if (!publication.Wait(0))
             {
-                await node.Publication.WaitAsync(cancellationToken);
+                await publication.WaitAsync(cancellationToken);
             }
             return node;
         }
         catch
         {
-            ReleasePublicationReference(node);
+            ExitPublication(node, releaseSlot: false);
             throw;
         }
     }
 
-    private void ExitPublication(NodeState node)
-    {
-        node.Publication.Release();
-        ReleasePublicationReference(node);
-    }
-
-    private void ReleasePublicationReference(NodeState node)
+    private void ExitPublication(NodeState node, bool releaseSlot = true)
     {
         lock (node.Gate)
         {
+            if (releaseSlot)
+            {
+                node.Publication?.Release();
+            }
             node.PublicationUsers--;
             RemoveIdleNode(node);
         }

@@ -28,10 +28,12 @@ internal static class SotwResponseSelection
                     }
                 }
                 // Exact selections follow request name order. Reuse the array only when that order agrees.
-                else if (wildcardOnly || subscribed.SequenceEqual(shared.Versions.Keys, StringComparer.Ordinal))
+                else if (wildcardOnly || shared.MatchesNamesInOrder(subscribed))
                 {
+                    var payloads = builtIn.GetSotwPayloads();
                     return (new RawSotwResponse(request, collection.Version, shared.Entries, shared.Versions, context,
-                        payloads: builtIn.GetSotwPayloads(), exactSubscription: subscribed), false);
+                        payloads: payloads, exactSubscription: wildcardOnly ? null : subscribed,
+                        indexedPayloads: payloads.GetFullSelection(shared.Entries)), false);
                 }
             }
         }

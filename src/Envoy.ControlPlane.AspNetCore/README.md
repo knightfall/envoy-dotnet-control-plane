@@ -26,6 +26,8 @@ await application.RunAsync();
 
 This example binds cleartext HTTP/2 on loopback. Configure TLS, certificates, message sizes, connection settings and shutdown through ordinary ASP.NET Core/Kestrel settings. `AddEnvoyControlPlane` calls `AddGrpc`; application `AddGrpc` option configuration remains available. No transport quotas or authentication provider are added by this library.
 
+When many proxies reconnect together, check the listener queue as well as xDS response latency. Kestrel's socket transport defaults to 512 pending connections. On Linux, rising `TcpExtListenOverflows` and `TcpExtListenDrops` during a reconnect burst indicate that the queue filled. To test a larger queue, call `builder.WebHost.UseSockets(options => options.Backlog = 4096)` before `builder.Build()` and check the host's `net.core.somaxconn` limit. Size the queue against the burst expected in your deployment. [Kestrel socket backlog](https://learn.microsoft.com/en-us/dotnet/api/microsoft.aspnetcore.server.kestrel.transport.sockets.sockettransportoptions.backlog?view=aspnetcore-10.0)
+
 Register a shared singleton `IConfigWatcher` and optional singleton `ISotwCallbacks`/`SotwOptions` and `IDeltaCallbacks`/`DeltaOptions`. `AddEnvoyControlPlane` retains application registrations and uses separate singleton Core servers with independent per-call sessions. Stream IDs are local to each engine. An instance supplied with `AddSingleton<IConfigWatcher>(cache)` remains application-owned. Factory-created service ownership follows the normal DI container rules. The adapter does not dispose caches or client channels.
 
 `MapEnvoyControlPlane` returns a standard route group. To protect it, register the policy and the application's authentication provider **before** `builder.Build()`:

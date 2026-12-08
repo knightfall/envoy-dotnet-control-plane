@@ -28,7 +28,7 @@ SnapshotCache serializes snapshot publication and heartbeat delivery for each ca
 
 `ClearSnapshot` is local cleanup for a key whose streams and watches have closed. It sends no deletion responses and leaves any configuration Envoy has accepted in place. A new request or reconnect can register a new watch. Use `SetSnapshotAsync` to publish updates, rollbacks or withdrawals to connected proxies. In-flight and queued operations for a cleared key keep their place and can still deliver or install a snapshot. Publication state is released when the last operation for that key settles. See [live updates, rollbacks and clearing](usage.md#live-updates-rollbacks-and-clearing).
 
-LinearCache serializes publication across its single resource index. Both caches invoke channel writers outside cache synchronization. Lazy responses may fail when materialized after a successful watch delivery. `TimeSpan` carries 100 ns precision.
+LinearCache serializes publication across its single resource index. Both caches invoke caller-provided channel writers outside cache synchronization. Lazy responses may fail when materialized after a successful watch delivery. `TimeSpan` carries 100 ns precision.
 
 ## Channels, cancellation and disposal
 
