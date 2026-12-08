@@ -90,8 +90,11 @@ public sealed partial class SnapshotCache
         snapshot.ConstructVersionMap();
         if (watches.Count == 1)
         {
-            SelectDeltaDelivery(snapshot, watches.Values.First(), context, ref deliveries);
-            return;
+            foreach (var entry in watches)
+            {
+                SelectDeltaDelivery(snapshot, entry.Value, context, ref deliveries);
+                return;
+            }
         }
         IEnumerable<PendingDeltaWatch> pending = watches.Values;
         if (ads)

@@ -131,7 +131,11 @@ public sealed partial class SnapshotCache : IConfigWatcher, IConfigFetcher
         }
         if (watches.Count == 1)
         {
-            SelectDelivery(snapshot, watches.Values.First(), context, ref deliveries);
+            foreach (var entry in watches)
+            {
+                SelectDelivery(snapshot, entry.Value, context, ref deliveries);
+                return;
+            }
         }
         else
         {
@@ -328,7 +332,7 @@ public sealed partial class SnapshotCache : IConfigWatcher, IConfigFetcher
         if (!node.Retired && node.Snapshot is null && node.Status is null && node.PublicationUsers == 0)
         {
             node.Retired = true;
-            nodes.TryRemove(node.Id, out _);
+            nodes.TryRemove(new KeyValuePair<string, NodeState>(node.Id, node));
             node.Publication?.Dispose();
         }
     }

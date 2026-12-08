@@ -28,6 +28,10 @@ This example binds cleartext HTTP/2 on loopback. Configure TLS, certificates, me
 
 When many proxies reconnect together, check the listener queue as well as xDS response latency. Kestrel's socket transport defaults to 512 pending connections. On Linux, rising `TcpExtListenOverflows` and `TcpExtListenDrops` during a reconnect burst indicate that the queue filled. To test a larger queue, call `builder.WebHost.UseSockets(options => options.Backlog = 4096)` before `builder.Build()` and check the host's `net.core.somaxconn` limit. Size the queue against the burst expected in your deployment. [Kestrel socket backlog](https://learn.microsoft.com/en-us/dotnet/api/microsoft.aspnetcore.server.kestrel.transport.sockets.sockettransportoptions.backlog?view=aspnetcore-10.0)
 
+For workloads similar to the 1,000 named EDS streams tested under a 512 MiB container limit, start with Server GC. If you set `DOTNET_GCHeapHardLimit`, leave room in the container budget for thread stacks, native allocations and other process memory. Test `DOTNET_GCConserveMemory=5` against your ACK latency target. In the measured runs it lowered peak cgroup memory from 394 to 368 MiB for SotW and from 362 to 354 MiB for Delta. [GC configuration settings](https://learn.microsoft.com/en-us/dotnet/core/runtime-config/garbage-collector)
+
+When retiring a node, let its streams, watches and pending publications finish, then call `cache.ClearSnapshot(nodeId)` to release its cached snapshot and status.
+
 Register a shared singleton `IConfigWatcher` and optional singleton `ISotwCallbacks`/`SotwOptions` and `IDeltaCallbacks`/`DeltaOptions`. `AddEnvoyControlPlane` retains application registrations and uses separate singleton Core servers with independent per-call sessions. Stream IDs are local to each engine. An instance supplied with `AddSingleton<IConfigWatcher>(cache)` remains application-owned. Factory-created service ownership follows the normal DI container rules. The adapter does not dispose caches or client channels.
 
 `MapEnvoyControlPlane` returns a standard route group. To protect it, register the policy and the application's authentication provider **before** `builder.Build()`:
