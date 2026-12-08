@@ -83,7 +83,7 @@ application.MapEnvoyControlPlane();
 await application.RunAsync();
 ```
 
-This opens the management endpoint; an application must separately publish snapshots. Use the maintained example for a complete update source. `MapEnvoyControlPlane` maps all supported gRPC services. The returned route group supports `RequireAuthorization` and other ordinary endpoint conventions. Configure TLS, an authentication provider, body/message limits, deadlines and shutdown through Kestrel, ASP.NET Core and gRPC. Node ID routes cache data; it is not an authenticated identity. See the [hosting guide](../src/Envoy.ControlPlane.AspNetCore/README.md) for the callback context and a protected mapping.
+This opens the management endpoint; an application must separately publish snapshots. Use the maintained example for a complete update source. `MapEnvoyControlPlane` maps all supported gRPC services. The returned route group supports `RequireAuthorization` and other ordinary endpoint conventions. Configure TLS, an authentication provider, body/message limits, deadlines and shutdown through Kestrel, ASP.NET Core and gRPC. Node ID routes cache data; it is not an authenticated identity. See the [hosting guide](../src/Envoy.ControlPlane.AspNetCore/README.md) for the callback context, protected mapping and host tuning, and [Performance and operational tuning](performance.md) for measured fleet behavior.
 
 The optional HTTP gateway is a separate mapping:
 
@@ -229,6 +229,23 @@ Type versions are opaque equality tokens; the per-resource versions above are de
 Select cache readiness with `new SnapshotCache(ads: true)` and ordered SotW ADS with a registered `SotwOptions { OrderedAds = true }`. Both default to false and solve separate source behaviors. Legacy initial empty-request wildcard behavior defaults to enabled in both stream engines. See [the API contract](public-api.md) before changing those options.
 
 TTL wrapping does not expire entries in the cache. `RunHeartbeatsAsync` is an explicit caller-owned SotW loop; cancel and await it when shutting down. The released Envoy 1.40.1 default SotW CDS mux removes clusters on payload-free heartbeats. The [interop report](plan/T23-ROOT-ENVOY.md) records that limitation and the separately proven caller-supplied Delta TTL path. The library provides no automatic Delta heartbeat loop.
+
+## Production operations and gotchas
+
+Before running a control plane against a fleet of Envoy proxies, review the measured behaviors and operational boundaries documented in [Performance and operational tuning](performance.md) and the [compatibility report](compatibility/root-1.0.md):
+
+- **Prefer Delta xDS for large or frequently changing fleets.** In the matched 1,000-client Linux x64 trials over 100 named EDS resources, Named Delta delivered a 13.93 ms median batch update p99 (vs 130.42 ms for Named SotW); in the separate 4-minute .NET soak runs, steady post-reconnect allocation was ~2.36 MiB/round for Named Delta (vs ~13.93 MiB/round for SotW).
+- **Size Kestrel's listen backlog for reconnect bursts.** Kestrel defaults to `Backlog = 512`, which overflowed during 1,000-client reconnect bursts (205 `TcpExtListenOverflows` and SYN retransmits). Call `builder.WebHost.UseSockets(options => options.Backlog = 4096)` before `builder.Build()` and verify the Linux `net.core.somaxconn` limit matches your expected burst.
+- **Keep Server GC and size container memory explicitly.** Under a 512 MiB cgroup limit (384 MiB default GC heap budget), Workstation GC spent 8.13% of wall time paused on 1,000-client SotW versus 1.07% on default Server GC and 0.57% on Server GC with `DOTNET_GCConserveMemory=5` (0.17% on Delta). Run with an explicit container memory limit—uncapped Server GC defers full collections and can accumulate substantial heap growth and fragmentation. If you also set `DOTNET_GCHeapHardLimit`, note that it caps committed memory for the GC heap and GC bookkeeping—not total process memory—so leave headroom in the container limit for thread stacks, native allocations and other non-GC process memory.
+- **Clean up retired node keys.** Let a retired node's streams, watches and pending publications finish, then call `cache.ClearSnapshot(nodeId)` to release its retained snapshot and status. Do not call `ClearSnapshot` on an active proxy expecting Envoy to delete resources.
+- **Account for Envoy 1.40.1 protocol behaviors.**
+  - Default SotW CDS treats payload-free heartbeats as empty CDS state and removes clusters; use caller-supplied Delta TTL envelopes if TTL refresh is required.
+  - Envoy 1.40.1 ACKs Delta EDS tombstones (`RemovedResources`) while retaining its last accepted endpoint assignment. Publish a `ClusterLoadAssignment` with the same `ClusterName` and empty `Endpoints` to clear upstream endpoints.
+- **Know the intentional .NET stream limits and adaptations.**
+  - `SnapshotCache` coordinates publications and heartbeats per cache key rather than cache-wide, so a slow node does not stall unrelated keys.
+  - Established Delta streams resend explicitly requested resource names even when versions match (following the Envoy subscription contract; plain ACKs still wait for changes and initial reconnect requests still suppress unchanged versions).
+  - Dedicated RPCs reject mismatched type URLs with `InvalidArgument` (before and after request callbacks).
+  - ADS streams default to 64 distinct type URLs (`MaxAdsResourceTypes`), and Delta streams default to 16,384 retained subscription entries (`MaxSubscriptionEntries`) and 1,048,576 UTF-16 code units (`MaxSubscriptionCharacters`). Exceeding a limit ends the stream with `ResourceExhausted`.
 
 ## Migrate an existing application
 
