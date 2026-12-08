@@ -4,6 +4,8 @@ NuGet package: `Knightfall.Envoy.ControlPlane.AspNetCore` (hosting). The assembl
 
 Hosts the Core SotW and Delta engines through the authoritative generated gRPC contracts and Kestrel. ADS and CDS, EDS, LDS, RDS, SRDS, SDS, RTDS and ECDS support both streaming modes. VHDS and LEDS add their Delta-only RPCs. The eight standard services also support unary Fetch. Rate-limit configuration supports dedicated SotW `StreamRlsConfigs` and unary `FetchRlsConfigs`, with no dedicated Delta RPC. The HTTP gateway is opt-in.
 
+## Quick start
+
 ```csharp
 using Envoy.ControlPlane.AspNetCore;
 using Envoy.ControlPlane.Cache;
@@ -26,13 +28,9 @@ await application.RunAsync();
 
 This example binds cleartext HTTP/2 on loopback. Configure TLS, certificates, message sizes, connection settings and shutdown through ordinary ASP.NET Core/Kestrel settings. `AddEnvoyControlPlane` calls `AddGrpc`; application `AddGrpc` option configuration remains available. No transport quotas or authentication provider are added by this library.
 
-When many proxies reconnect together, check the listener queue as well as xDS response latency. Kestrel's socket transport defaults to 512 pending connections. On Linux, rising `TcpExtListenOverflows` and `TcpExtListenDrops` during a reconnect burst indicate that the queue filled. To test a larger queue, call `builder.WebHost.UseSockets(options => options.Backlog = 4096)` before `builder.Build()` and check the host's `net.core.somaxconn` limit. Size the queue against the burst expected in your deployment. [Kestrel socket backlog](https://learn.microsoft.com/en-us/dotnet/api/microsoft.aspnetcore.server.kestrel.transport.sockets.sockettransportoptions.backlog?view=aspnetcore-10.0)
-
-For workloads similar to the 1,000 named EDS streams tested under a 512 MiB container limit, start with Server GC. If you set `DOTNET_GCHeapHardLimit`, leave room in the container budget for thread stacks, native allocations and other process memory. Test `DOTNET_GCConserveMemory=5` against your ACK latency target. In the measured runs it lowered peak cgroup memory from 394 to 368 MiB for SotW and from 362 to 354 MiB for Delta. [GC configuration settings](https://learn.microsoft.com/en-us/dotnet/core/runtime-config/garbage-collector)
-
-When retiring a node, let its streams, watches and pending publications finish, then call `cache.ClearSnapshot(nodeId)` to release its cached snapshot and status.
-
 Register a shared singleton `IConfigWatcher` and optional singleton `ISotwCallbacks`/`SotwOptions` and `IDeltaCallbacks`/`DeltaOptions`. `AddEnvoyControlPlane` retains application registrations and uses separate singleton Core servers with independent per-call sessions. Stream IDs are local to each engine. An instance supplied with `AddSingleton<IConfigWatcher>(cache)` remains application-owned. Factory-created service ownership follows the normal DI container rules. The adapter does not dispose caches or client channels.
+
+## Security and authorization
 
 `MapEnvoyControlPlane` returns a standard route group. To protect it, register the policy and the application's authentication provider **before** `builder.Build()`:
 
@@ -50,7 +48,17 @@ application.UseAuthorization();
 application.MapEnvoyControlPlane().RequireAuthorization("xds");
 ```
 
- Node ID is a cache routing key, not an authenticated identity. The open callback's `ResponseContext.State` is the `ServerCallContext`; use `GetHttpContext().User` for application identity. Existing request callbacks can reject with `RpcException`. Retain any per-stream authorization data by stream ID and release it in the close callback. SotW response callbacks receive the cache publication context, which can differ from the open context. Delta response callbacks follow their separate source signature and do not receive that context.
+Node ID is a cache routing key, not an authenticated identity. The open callback's `ResponseContext.State` is the `ServerCallContext`; use `GetHttpContext().User` for application identity. Existing request callbacks can reject with `RpcException`. Retain any per-stream authorization data by stream ID and release it in the close callback. SotW response callbacks receive the cache publication context, which can differ from the open context. Delta response callbacks follow their separate source signature and do not receive that context.
+
+## Production tuning and memory
+
+- **Reconnect bursts and listen backlog.** When many proxies reconnect together, check the listener queue as well as xDS response latency. Kestrel's socket transport defaults to 512 pending connections. On Linux, rising `TcpExtListenOverflows` and `TcpExtListenDrops` during a reconnect burst indicate that the queue filled. To test a larger queue, call `builder.WebHost.UseSockets(options => options.Backlog = 4096)` before `builder.Build()` and check the host's `net.core.somaxconn` limit. Size the queue against the burst expected in your deployment. [Kestrel socket backlog](https://learn.microsoft.com/en-us/dotnet/api/microsoft.aspnetcore.server.kestrel.transport.sockets.sockettransportoptions.backlog?view=aspnetcore-10.0)
+- **Container memory and GC settings.** For workloads similar to the 1,000 named EDS streams tested under a 512 MiB container limit, start with Server GC. If you set `DOTNET_GCHeapHardLimit`, leave room in the container budget for thread stacks, native allocations and other process memory. Test `DOTNET_GCConserveMemory=5` against your ACK latency target. In the measured runs it lowered peak cgroup memory from 394 to 368 MiB for SotW and from 362 to 354 MiB for Delta. [GC configuration settings](https://learn.microsoft.com/en-us/dotnet/core/runtime-config/garbage-collector)
+- **Retired-node cleanup.** When retiring a node, let its streams, watches and pending publications finish, then call `cache.ClearSnapshot(nodeId)` to release its cached snapshot and status.
+
+See [Performance and operational tuning](https://github.com/knightfall/envoy-dotnet-control-plane/blob/main/docs/performance.md) for matched Go and .NET fan-out benchmarks, GC pause comparisons, Kestrel backlog trials and tested-scope caveats.
+
+## Lifecycle, errors and logging
 
 The transport forwards the framework asynchronous request reader and serial writer to `SotwServer` or `DeltaServer`. Call cancellation and host `ApplicationStopping` reach the Core session; its cleanup settles owned reads/watches and invokes close. Kestrel's remaining graceful connection drain follows `HostOptions.ShutdownTimeout`. The library supplies no separate cleanup timer. A dedicated streaming RPC accepts an omitted type or the endpoint's own type and rejects a different type with `InvalidArgument`, including after request callback mutation. ADS accepts custom type URLs within the configured `MaxAdsResourceTypes` limit.
 
@@ -58,7 +66,7 @@ The first stream failure determines the public status when processing and cleanu
 
 `ILogger` records stream open/close and protocol status at debug level, without resource payloads. Configure logging providers and gRPC logging through the host. Protocol/Core keep their existing dependency boundary, and no optional validation/CEL dependency is introduced.
 
-The repository's `examples/Envoy.ControlPlane.Example` shows a configuration-driven HTTP graph update source with listener/HCM/router/route/cluster/endpoint resources. `docs/plan/T11-ASP-NET-HOST.md` records the original SotW HTTP/2 tests and package-consumer evidence; `docs/plan/T14-DELTA-GRPC.md` records all eleven Delta RPCs and their transport tests. `docs/plan/T23-ROOT-ENVOY.md` separately records released-Envoy SotW/Delta traffic, removal/reconnect and explicit Delta TTL proof on Linux amd64/arm64, with its four-family graph and known SotW CDS heartbeat limitation. These checks establish no new performance measurements. The accepted transport performance baseline runs only by manual dispatch.
+The repository's `examples/Envoy.ControlPlane.Example` shows a configuration-driven HTTP graph update source with listener/HCM/router/route/cluster/endpoint resources. `docs/plan/T11-ASP-NET-HOST.md` records the original SotW HTTP/2 tests and package-consumer evidence; `docs/plan/T14-DELTA-GRPC.md` records all eleven Delta RPCs and their transport tests. `docs/plan/T23-ROOT-ENVOY.md` separately records released-Envoy SotW/Delta traffic, removal/reconnect and explicit Delta TTL proof on Linux amd64/arm64, with its four-family graph and known SotW CDS heartbeat limitation. The low-level transport micro-probe runs only by manual dispatch; matched xDS fan-out results are recorded in [Performance and operational tuning](https://github.com/knightfall/envoy-dotnet-control-plane/blob/main/docs/performance.md).
 
 ## Fetch and optional HTTP gateway
 

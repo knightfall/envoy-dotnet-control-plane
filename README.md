@@ -1,29 +1,19 @@
 # .NET Envoy control plane
 
-A .NET library for building an [Envoy](https://www.envoyproxy.io/) xDS management server. Publish configuration from your application and serve it to Envoy over gRPC using State of the World (SotW) or Delta discovery.
+A .NET 10 library for building an [Envoy](https://www.envoyproxy.io/) xDS management server. Publish configuration from your application and serve it to Envoy over gRPC using State of the World (SotW) or Delta discovery.
 
 [![Upstream verification](https://github.com/knightfall/envoy-dotnet-control-plane/actions/workflows/upstream-verification.yml/badge.svg?branch=main)](https://github.com/knightfall/envoy-dotnet-control-plane/actions/workflows/upstream-verification.yml)
 [![Released Envoy interoperability](https://github.com/knightfall/envoy-dotnet-control-plane/actions/workflows/envoy-interop.yml/badge.svg?branch=main)](https://github.com/knightfall/envoy-dotnet-control-plane/actions/workflows/envoy-interop.yml)
 [![NuGet](https://img.shields.io/nuget/vpre/Knightfall.Envoy.ControlPlane?label=NuGet)](https://www.nuget.org/packages/Knightfall.Envoy.ControlPlane)
 [![GitHub release](https://img.shields.io/github/v/release/knightfall/envoy-dotnet-control-plane?include_prereleases)](https://github.com/knightfall/envoy-dotnet-control-plane/releases)
-[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/knightfall/envoy-dotnet-control-plane/badge)](https://scorecard.dev/viewer/?uri=github.com/knightfall/envoy-dotnet-control-plane)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github/knightfall/envoy-dotnet-control-plane/badge)](https://scorecard.dev/viewer/?uri=github.com/knightfall/envoy-dotnet-control-plane)
 [![License](https://img.shields.io/github/license/knightfall/envoy-dotnet-control-plane)](LICENSE)
 
 ## Status and requirements
 
-All five packages target **.NET 10** (`net10.0`). The library implements a selected v3 root-library surface of Envoy's Go control plane. See the [compatibility report](docs/compatibility/root-1.0.md) for the tested scope and limitations, the [1.0.0-rc.3 release notes](docs/releases/1.0.0-rc.3.md) for changes, and [GitHub Releases](https://github.com/knightfall/envoy-dotnet-control-plane/releases) for published artifacts.
+All five packages target **.NET 10** (`net10.0`). The library implements a selected v3 root-library surface of Envoy's Go control plane (`envoyproxy/go-control-plane`). See the [compatibility report](docs/compatibility/root-1.0.md) for tested scope and limitations, the [1.0.0-rc.3 release notes](docs/releases/1.0.0-rc.3.md) for package changes, and [GitHub Releases](https://github.com/knightfall/envoy-dotnet-control-plane/releases) for published artifacts.
 
-The library provides xDS infrastructure, not a complete control plane application. Your application builds and publishes resources and owns configuration sources, persistence, rollout decisions and authentication.
-
-## Features
-
-- **SnapshotCache** stores a snapshot per node; **LinearCache** manages a single resource type; **MuxCache** routes requests to child caches.
-- State of the World (SotW) and Delta discovery, separate services and aggregated discovery service (ADS), callbacks and cancellation.
-- ASP.NET Core gRPC hosting, unary Fetch and an optional HTTP discovery gateway.
-- Generated Protocol messages and contracts for the pinned standard schema catalog, resource helpers and a focused SotW ADS client.
-- TTL response envelopes, caller-owned SotW heartbeat scheduling and optional explicit schema validation.
-
-See [Compatibility and limitations](#compatibility-and-limitations) for important boundaries.
+The library provides xDS infrastructure, not a complete control plane application. Your application builds and publishes resources and owns configuration sources, persistence, rollout decisions, transport security, and authentication.
 
 ## Installation
 
@@ -33,11 +23,11 @@ For an ASP.NET Core management server, add the hosting package to a .NET 10 proj
 dotnet add package Knightfall.Envoy.ControlPlane.AspNetCore --version 1.0.0-rc.3
 ```
 
-The hosting package brings in Core and Protocol transitively. Use `Knightfall.Envoy.ControlPlane` directly for transport-independent caches and protocol engines, and add `Knightfall.Envoy.ControlPlane.Validation` only when the application needs explicit semantic validation. See [Packages](#packages) and the [usage guide](docs/usage.md) for details.
+The hosting package brings in Core and Protocol transitively. Reference `Knightfall.Envoy.ControlPlane` directly for transport-independent caches and protocol engines, and add `Knightfall.Envoy.ControlPlane.Validation` only when the application needs explicit semantic validation. See [Packages](#packages) and the [usage guide](docs/usage.md) for details.
 
 ## Quick start
 
-Create a .NET 10 ASP.NET Core web application, add the hosting package above and replace its `Program.cs` with the following. It publishes a cluster for node `node` and maps the gRPC discovery services:
+Create a .NET 10 ASP.NET Core web application, add the hosting package above, and replace `Program.cs` with the following. It publishes a cluster for node `node` and maps the gRPC discovery services:
 
 ```csharp
 using Envoy.Config.Cluster.V3;
@@ -80,9 +70,63 @@ application.MapEnvoyControlPlane();
 await application.RunAsync();
 ```
 
-Run the application with `dotnet run`. It listens for xDS requests on `localhost:18000`; a client using node ID `node` can request the `service` cluster. This is a **partial snapshot**: the cluster expects endpoint discovery, so it is not a complete configuration for routing traffic. The [maintained example](examples/Envoy.ControlPlane.Example/README.md) adds endpoints, routes, a listener and an update source.
+Run with `dotnet run`. It listens for xDS requests on `localhost:18000`; a client using node ID `node` can request the `service` cluster. This is a **partial snapshot** (the cluster expects endpoint discovery). The [maintained example](examples/Envoy.ControlPlane.Example/README.md) adds endpoints, routes, a listener, and a live update source.
 
-The endpoint uses cleartext HTTP/2 on loopback for local development. For deployments, configure transport security and authorization as described in the [hosting guide](src/Envoy.ControlPlane.AspNetCore/README.md); a node ID is a cache key, not an authenticated identity.
+The quick start uses cleartext HTTP/2 on loopback for local development. Before deploying, review [Production gotchas and compatibility](#production-gotchas-and-compatibility) and the [hosting guide](src/Envoy.ControlPlane.AspNetCore/README.md).
+
+## Features
+
+- **Caches:** `SnapshotCache` (per-node snapshots with per-key publication isolation), `LinearCache` (single resource type), and `MuxCache` (routes requests to child caches).
+- **Discovery protocols:** State of the World (SotW) and Delta discovery across separate services and aggregated discovery service (ADS), with lifecycle callbacks and cancellation.
+- **Hosting and Fetch:** ASP.NET Core / Kestrel gRPC adapters (30 gRPC methods across 12 services), unary Fetch, and an opt-in HTTP/JSON discovery gateway (8 routes).
+- **Bindings, helpers, and client:** Generated Protocol messages and contracts for the pinned standard catalog, resource/conversion helpers, and a focused SotW ADS client (`SotwAdsClient`).
+- **TTL and optional validation:** TTL response envelopes, caller-owned SotW heartbeat scheduling, and a separate explicit semantic validator with zero Core/hosting dependency.
+
+## Packages
+
+| NuGet package | Responsibility |
+|---|---|
+| [Knightfall.Envoy.ControlPlane.Protocol](https://www.nuget.org/packages/Knightfall.Envoy.ControlPlane.Protocol) | Authoritative generated messages, descriptors, original PGV definitions, and gRPC contracts |
+| [Knightfall.Envoy.ControlPlane.Validation.Annotations](https://www.nuget.org/packages/Knightfall.Envoy.ControlPlane.Validation.Annotations) | Shared derived Protovalidate annotation definitions; no evaluator |
+| [Knightfall.Envoy.ControlPlane](https://www.nuget.org/packages/Knightfall.Envoy.ControlPlane) | Caches, snapshots, protocol engines, Fetch, ADS client, and helpers |
+| [Knightfall.Envoy.ControlPlane.AspNetCore](https://www.nuget.org/packages/Knightfall.Envoy.ControlPlane.AspNetCore) | Kestrel/gRPC adapters, DI registration, endpoint mapping, and optional HTTP gateway |
+| [Knightfall.Envoy.ControlPlane.Validation](https://www.nuget.org/packages/Knightfall.Envoy.ControlPlane.Validation) | Explicit optional evaluator with a separate dependency graph and declared validation scope |
+
+Package IDs use the `Knightfall.Envoy.ControlPlane` prefix; assembly names, C# namespaces, and protobuf identities retain their `Envoy.ControlPlane` names. See the [usage guide](docs/usage.md) for package references and examples.
+
+## Performance at a glance
+
+Matched Linux x64 comparison against pinned `envoyproxy/go-control-plane` (`67c5345`, Go 1.26.10) vs .NET 10 (`2f6e641`, SDK 10.0.400, runtime 10.0.15, Server GC). Workload: 1,000 loopback plaintext ADS streams, 100 named EDS resources, 1 changed endpoint every 250 ms, 4 logical CPUs for the server, 4 for the Go driver, listener backlog 4,096. Each cell reports the median of three interleaved trials and `[min–max]` range (984,000 validated ACKs across 12 trials):
+
+| Metric | Named Delta Go | Named Delta .NET | Named SotW Go | Named SotW .NET |
+|---|---|---|---|---|
+| Batch update p99 (ms) | 38.88 [32.80–39.20] | **13.93** [13.86–15.34] | 192.72 [130.74–196.98] | **130.42** [127.26–176.70] |
+| Pooled update p99 (ms) | 46.43 [43.10–49.13] | **27.85** [21.48–33.25] | 194.90 [192.39–200.13] | 201.07 [194.10–215.45] |
+| Server CPU per update (ms) | 101.46 [87.71–101.88] | **61.46** [58.12–63.96] | 508.33 [413.54–523.75] | **225.83** [208.12–237.08] |
+| Steady RSS after updates (MiB) | **115.12** [113.17–118.88] | 227.03 [225.19–230.73] | **127.37** [126.10–132.15] | 303.01 [302.64–303.11] |
+
+- **Lower latency and CPU, higher RSS:** On Named Delta, .NET achieved 2.8x lower batch p99 and 39% lower server CPU than Go, while using ~2x Go's process RSS. Prefer **Delta xDS** for large or frequently changing resource sets.
+- **512 MiB container sizing:** Keep **Server GC** (and test `DOTNET_GCConserveMemory=5`, which held peak cgroup memory at 354–368 MiB with 0.17%–0.57% GC pause time). Avoid Workstation GC for high-fan-out SotW (8.13% wall time paused).
+- **Tested scope:** Single-machine loopback plaintext ADS with a shared EDS snapshot; mTLS xDS fan-out, multi-family ADS churn, and multi-hour soaks are not yet benchmarked.
+
+See **[Performance and operational tuning](docs/performance.md)** for full tables, 4-minute soak metrics, GC pause traces, Kestrel backlog diagnostics, and caveats.
+
+## Production gotchas and compatibility
+
+Review these operational and protocol boundaries before deploying:
+
+- **Kestrel listen backlog on reconnect bursts:** Kestrel defaults to `Backlog = 512`, which overflowed during 1,000-client reconnect bursts (205 listen drops / SYN retransmits). Configure `builder.WebHost.UseSockets(o => o.Backlog = 4096)` and check Linux `net.core.somaxconn`. See [Reconnect bursts and listen backlog](docs/performance.md#reconnect-bursts-and-listen-backlog).
+- **Container memory limits and GC:** Always run with an explicit container memory limit (or `DOTNET_GCHeapHardLimit` with headroom for native/pooled buffers). Uncapped Server GC defers Gen2 compaction and can accumulate large heap fragmentation. See [Container memory and GC tuning](docs/performance.md#container-memory-and-gc-tuning).
+- **Retired-node cleanup:** Call `SnapshotCache.ClearSnapshot(nodeId)` only after a node's streams, watches, and pending publications finish. Clearing removes local cache state only—it sends no deletions to Envoy. See [Live updates, rollbacks and clearing](docs/usage.md#live-updates-rollbacks-and-clearing).
+- **Security and authentication:** `Node.Id` is a cache routing key, not an authenticated identity. Configure TLS and ASP.NET Core authorization on `MapEnvoyControlPlane()` and `MapEnvoyControlPlaneHttpGateway()`, and inspect `ServerCallContext.GetHttpContext().User` in callbacks. See [Security and authorization](src/Envoy.ControlPlane.AspNetCore/README.md#security-and-authorization).
+- **Immutable snapshots and explicit checks:** Retained protobuf messages and snapshot indexes must stay stable; publish replacement objects for updates. `SetSnapshotAsync` runs neither `EnsureConsistent()` nor optional schema validation, and returning does not mean Envoy ACKed or applied the config.
+- **Envoy 1.40.1 protocol behaviors:**
+  - Default SotW CDS treats payload-free heartbeats as empty CDS state and removes clusters; use explicit caller-supplied Delta TTL envelopes if TTL refresh is required ([T23 report](docs/plan/T23-ROOT-ENVOY.md)).
+  - Envoy 1.40.1 ACKs Delta EDS tombstones while retaining its last accepted assignment; publish an empty `ClusterLoadAssignment` to clear endpoints.
+- **Intentional .NET adaptations and stream limits:** `SnapshotCache` isolates publications per cache key rather than cache-wide; established Delta streams resend explicitly requested names per the Envoy spec; dedicated RPCs reject mismatched type URLs with `InvalidArgument`; ADS defaults to 64 distinct type URLs per stream and Delta defaults to 16,384 subscription entries / 1 MiB characters.
+- **Catalog and runtime boundaries:** Targets `net10.0` (trimming and Native AOT are unproven). Broader contrib/legacy catalogs and the standalone xDS matcher remain deferred. Semantic validation is explicit and optional with declared rule coverage and exceptions ([T26 report](docs/plan/T26-VALIDATION-CONFORMANCE.md)).
+
+The [compatibility report](docs/compatibility/root-1.0.md) and [public API contracts](docs/public-api.md) are authoritative for the full surface and evidence.
 
 ## Run the example
 
@@ -95,54 +139,48 @@ dotnet run --project examples/Envoy.ControlPlane.Example
 
 Generation retrieves immutable sources and pinned Buf and official C# plugins; initial generation and dependency restore need network access. Built-package consumers do not need Go or Buf.
 
-The example listens on loopback port `18000` and publishes a listener, route, cluster and endpoint graph for node `node`. The listener describes an Envoy port of `10000` and a backend at `127.0.0.1:8080`. Envoy and the backend are separate processes; the management host opens neither application port. Changing `BackendPort` or `ListenerPort` in the example's `appsettings.json` publishes a replacement snapshot.
-
-To exercise the graph with an isolated released Envoy and backend, run `dotnet run --project tools/Envoy.ControlPlane.Tools -- envoy verify` after generation. This requires Docker. The [example instructions](examples/Envoy.ControlPlane.Example/README.md) describe the resources and configuration; the [tool guide](tools/README.md) describes platform requirements and retained artifacts.
-
-## Packages
-
-| NuGet package | Responsibility |
-|---|---|
-| [Knightfall.Envoy.ControlPlane.Protocol](https://www.nuget.org/packages/Knightfall.Envoy.ControlPlane.Protocol) | Authoritative generated messages, descriptors, original PGV definitions and gRPC contracts |
-| [Knightfall.Envoy.ControlPlane.Validation.Annotations](https://www.nuget.org/packages/Knightfall.Envoy.ControlPlane.Validation.Annotations) | Shared derived Protovalidate annotation definitions; no evaluator |
-| [Knightfall.Envoy.ControlPlane](https://www.nuget.org/packages/Knightfall.Envoy.ControlPlane) | Caches, snapshots, protocol engines, Fetch, client and helpers |
-| [Knightfall.Envoy.ControlPlane.AspNetCore](https://www.nuget.org/packages/Knightfall.Envoy.ControlPlane.AspNetCore) | Kestrel/gRPC adapters, dependency injection, endpoint mapping and optional HTTP gateway |
-| [Knightfall.Envoy.ControlPlane.Validation](https://www.nuget.org/packages/Knightfall.Envoy.ControlPlane.Validation) | Explicit optional evaluator with a separate dependency graph and declared validation scope |
-
-Package IDs use the `Knightfall.Envoy.ControlPlane` family; assembly names, C# namespaces and protobuf identities retain their existing names. See the [usage guide](docs/usage.md) for package references and examples.
-
-## Compatibility and limitations
-
-The selected surface includes 30 gRPC methods and eight optional HTTP discovery routes. Generated Protocol types cover the pinned standard catalog, including commonly used extensions. Broader contrib and legacy catalogs and the standalone xDS matcher are deferred.
-
-Original PGV options are preserved. Semantic validation is explicit and optional, with pinned rule coverage and exceptions documented in the [validation conformance report](docs/plan/T26-VALIDATION-CONFORMANCE.md). Publishing a snapshot invokes neither a validator nor a consistency check. Retained messages and snapshot indexes must remain stable; publish replacement messages and snapshots for updates. Publication does not mean that Envoy has ACKed or applied the configuration.
-
-The [released-Envoy report](docs/plan/T23-ROOT-ENVOY.md) documents the tested proxy and scenarios, including the default Envoy SotW CDS heartbeat limitation and the separately proven explicit Delta refresh and expiry path. Behavioral parity uses idiomatic C# APIs and does not require identical Go APIs, hash bytes, error text or synchronization internals. The [compatibility report](docs/compatibility/root-1.0.md) is authoritative for the full scope and evidence.
+The example listens on loopback port `18000` and publishes a listener, route, cluster, and endpoint graph for node `node` (describing Envoy port `10000` forwarding to `127.0.0.1:8080`). Changing `BackendPort` or `ListenerPort` in `appsettings.json` publishes a replacement snapshot. See [example instructions](examples/Envoy.ControlPlane.Example/README.md).
 
 ## Build and verification
 
-After generating bindings as shown above, run the maintained repository verification from the checkout root:
+After generating bindings as shown above, run the maintained verification entry points from the checkout root:
 
 ```sh
 dotnet run --project tools/Envoy.ControlPlane.Tools -- repository verify
 dotnet run --project tools/Envoy.ControlPlane.Tools -- envoy verify
 ```
 
-The first command builds, tests and packs the solution, runs the pinned Go comparison corpora and executes consumers of the newly built packages. The second requires Docker and runs the locked released-Envoy graph probe. Source comparisons, generated-client HTTP/2 tests, clean package consumption and released-proxy interoperability are distinct forms of evidence. See the [test guide](tests/README.md) and [command map](tools/README.md) for prerequisites, artifacts and supported platforms.
+- `repository verify` builds, tests, and packs the solution, runs the pinned Go differential corpora, verifies the split-Delta replay fixture, and executes clean package consumers.
+- `envoy verify` requires Docker and runs the 35-check released Envoy 1.40.1 graph probe (SotW, Delta, removal/reconnect, and explicit Delta TTL).
+- To run the Docker-based Testcontainers live Envoy integration suite (SotW, Delta, split-Delta replay, REST polling, MuxCache, TLS/mTLS/SDS rotation, fleet isolation, validation, and containerized package smoke tests):
 
-Normal CI is configured to verify Linux, macOS and Windows; the Envoy workflow uses Linux amd64 and arm64. The accepted gRPC performance baseline runs only by manual dispatch. The [root compatibility report](docs/compatibility/root-1.0.md) links to the recorded differential, lifecycle, interoperability and packaging results. Source and tool locks are authoritative for their respective pins; proxy versions are an independent compatibility axis.
+```sh
+dotnet restore tests/Envoy.ControlPlane.Integration.Tests --locked-mode
+dotnet test --project tests/Envoy.ControlPlane.Integration.Tests --configuration Release --no-restore
+```
 
-## Documentation and contributing
+CI verifies Linux, macOS, and Windows for builds, Go comparisons, and package consumers; the Envoy workflow runs both `envoy verify` and the Testcontainers suite on Linux amd64 and arm64. The separate low-level gRPC transport micro-probe (`transport benchmark`) runs by manual dispatch only.
 
-- [Usage and migration](docs/usage.md): package consumption, hosting, updates and migration.
-- [Public API and lifetime contracts](docs/public-api.md): custom caches, responses, callbacks and ownership.
-- Current architecture: the [package responsibilities](#packages), [usage guide](docs/usage.md) and [public API contracts](docs/public-api.md) describe the implemented layers and their ownership boundaries.
-- Historical [architecture](docs/architecture/ARCHITECTURE.md) and [decisions](docs/architecture/DECISIONS.md): planning-stage design and tradeoffs, retained for context.
-- [Compatibility report](docs/compatibility/root-1.0.md) and [validation conformance](docs/plan/T26-VALIDATION-CONFORMANCE.md): tested scope and exceptions.
-- [Test guide](tests/README.md) and [tool commands](tools/README.md): verification and maintenance.
-- [Contributing](CONTRIBUTING.md): setup, verification, pull requests and security reporting. [Repository guidance](AGENTS.md) details conventions and constraints.
-- [Implementation plan](docs/plan/IMPLEMENTATION-PLAN.md): task definitions, historical status and deferred scope. Plans describe intent, not proof of implementation or interoperability.
-- [Publishing process](docs/releases/PUBLISHING.md): protected release workflow, SBOMs and attestations.
+## Documentation
+
+### Guides and references
+
+- **[Performance and operational tuning](docs/performance.md):** Matched Go vs .NET benchmarks, 4-minute soaks, 512 MiB GC tuning, Kestrel reconnect backlog, and operational caveats.
+- **[Usage and migration](docs/usage.md):** Package consumption, hosting, live updates/rollbacks, custom resource families, production gotchas, and migration.
+- **[ASP.NET Core hosting guide](src/Envoy.ControlPlane.AspNetCore/README.md):** DI, authentication/authorization, Kestrel/GC tuning, gRPC status mapping, and optional HTTP gateway.
+- **[Core library guide](src/Envoy.ControlPlane/README.md):** Snapshots, watches, `SnapshotCache`, `LinearCache`, `MuxCache`, SotW/Delta engines, TTL heartbeats, Fetch, and `SotwAdsClient`.
+- **[Public API and lifetime contracts](docs/public-api.md):** Extension surfaces, options, concurrency/backpressure, and error semantics.
+- **[Compatibility report](docs/compatibility/root-1.0.md)** and **[Validation conformance](docs/plan/T26-VALIDATION-CONFORMANCE.md):** Tested scope, proxy pins, adaptations, and exceptions.
+
+### Verification, contributing, and releases
+
+- **[Test guide](tests/README.md)** and **[Tool commands](tools/README.md):** Verification suites, live Envoy integration tests, coverage, and upstream update commands.
+- **[Contributing](CONTRIBUTING.md)** and **[Repository guidance](AGENTS.md):** Setup, coding conventions, PR workflow, and [security reporting](SECURITY.md).
+- **[Verifying a published package](docs/releases/VERIFYING.md)** and **[Publishing process](docs/releases/PUBLISHING.md):** Supply-chain verification, SBOMs, and release controls.
+
+### Historical design and planning
+
+- **[Architecture](docs/architecture/ARCHITECTURE.md)**, **[Decision register](docs/architecture/DECISIONS.md)**, and **[Implementation plan](docs/plan/IMPLEMENTATION-PLAN.md):** Planning-stage design, tradeoffs, and task definitions retained for context (plans describe intent, not proof of implementation).
 
 ## License
 
