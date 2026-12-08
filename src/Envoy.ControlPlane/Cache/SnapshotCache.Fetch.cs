@@ -45,7 +45,7 @@ public sealed partial class SnapshotCache
                 }
             }
             return Task.FromResult<ISotwResponse>(new RawSotwResponse(request, version, selected,
-                new Dictionary<string, string>(), context));
+                new Dictionary<string, string>(), context, payloads: (snapshot as Snapshot)?.GetSotwPayloads()));
         }
     }
 }

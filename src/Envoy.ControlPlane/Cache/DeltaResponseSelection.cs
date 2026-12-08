@@ -1,6 +1,5 @@
 // Copyright 2018 Envoyproxy Authors. SPDX-License-Identifier: Apache-2.0
 // Adapted from pinned SnapshotCache createDeltaResponse; prefix selection is intentionally absent.
-using System.Collections.ObjectModel;
 using Envoy.ControlPlane.Resources;
 using Envoy.Service.Discovery.V3;
 
@@ -15,7 +14,8 @@ internal static class DeltaResponseSelection
         var prepared = (snapshot as Snapshot)?.GetDeltaResources(request.TypeUrl);
         var known = subscription.ReturnedResources;
         var resend = subscription.DeltaResourcesToResend;
-        if (subscription.IsWildcard && prepared is not null && HasOrdinalNames(known))
+        bool hasOrdinalNames = HasOrdinalNames(known);
+        if (subscription.IsWildcard && prepared is not null && hasOrdinalNames)
         {
             var changes = shared is not null && known is SnapshotResourceVersions previous && resend is null
                 ? shared.GetOrSelect(request.TypeUrl, resources, prepared.Versions, previous)
@@ -26,8 +26,9 @@ internal static class DeltaResponseSelection
         }
 
         var versions = prepared?.Versions ?? snapshot.GetVersionMap(request.TypeUrl);
-        var returned = new Dictionary<string, string>(known, StringComparer.Ordinal);
-        var changed = new Dictionary<string, ResourceEntry>(StringComparer.Ordinal);
+        // Normalize custom maps before comparing names; the stream's ordinal state can be read directly.
+        var returned = hasOrdinalNames ? null : new Dictionary<string, string>(known, StringComparer.Ordinal);
+        Dictionary<string, ResourceEntry>? changed = null;
         if (subscription.IsWildcard && resources is not null)
         {
             foreach (var (name, entry) in resources)
@@ -42,35 +43,39 @@ internal static class DeltaResponseSelection
                 AddIfChanged(name, entry);
             }
         }
-        var removed = new List<string>();
-        foreach (string name in returned.Keys)
+        List<string>? removed = null;
+        foreach (string name in (returned ?? known).Keys)
         {
             bool exists = resources?.ContainsKey(name) == true;
             if (!exists || (!subscription.IsWildcard && !subscription.SubscribedResources.Contains(name)))
             {
-                removed.Add(name);
+                (removed ??= []).Add(name);
             }
         }
-        if (changed.Count == 0 && removed.Count == 0 && !replyIfEmpty)
+        if (changed is null && removed is null && !replyIfEmpty)
         {
             return null;
         }
-        foreach (string name in removed)
+        var responseVersions = returned ?? new Dictionary<string, string>(known, StringComparer.Ordinal);
+        if (removed is not null)
         {
-            returned.Remove(name);
+            foreach (string name in removed)
+            {
+                responseVersions.Remove(name);
+            }
         }
-        return new RawDeltaResponse(request, snapshot.GetVersion(request.TypeUrl), changed, removed,
-            new ReadOnlyDictionary<string, string>(returned), context, prepared);
+        return new RawDeltaResponse(request, snapshot.GetVersion(request.TypeUrl), changed ?? Changes.Empty.Added,
+            removed ?? Changes.Empty.Removed, new SnapshotResourceVersions(responseVersions), context, prepared);
 
         void AddIfChanged(string name, ResourceEntry entry)
         {
             string version = versions?.GetValueOrDefault(name) ?? "";
-            if (returned.TryGetValue(name, out string? previous) && previous == version && resend?.Contains(name) != true)
+            if ((returned ?? known).TryGetValue(name, out string? previous) && previous == version && resend?.Contains(name) != true)
             {
                 return;
             }
-            changed[name] = entry;
-            returned[name] = version;
+            (changed ??= new Dictionary<string, ResourceEntry>(StringComparer.Ordinal))[name] = entry;
+            (returned ??= new Dictionary<string, string>(known, StringComparer.Ordinal))[name] = version;
         }
     }
 

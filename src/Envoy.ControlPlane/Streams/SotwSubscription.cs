@@ -1,4 +1,5 @@
 using Envoy.ControlPlane.Cache;
+using Envoy.ControlPlane.Resources;
 
 namespace Envoy.ControlPlane.Streams;
 
@@ -6,9 +7,10 @@ namespace Envoy.ControlPlane.Streams;
 public sealed class SotwSubscription : ISubscription
 {
     private bool allowLegacyWildcard;
+    private string[]? previousNames;
     private HashSet<string> subscribedResources = new(StringComparer.Ordinal);
     private HashSet<string> subscribedPrefixes = new(StringComparer.Ordinal);
-    private Dictionary<string, string> returnedResources = new(StringComparer.Ordinal);
+    private IReadOnlyDictionary<string, string> returnedResources = new Dictionary<string, string>(StringComparer.Ordinal);
 
     /// <summary>Creates the initial subscription, including legacy empty-as-wildcard behavior.</summary>
     /// <param name="subscribed">The initial full resource-name list; null is an empty request.</param>
@@ -36,6 +38,12 @@ public sealed class SotwSubscription : ISubscription
     /// <param name="subscribed">The next full name list; null is an empty request.</param>
     public void SetResourceSubscription(IEnumerable<string>? subscribed)
     {
+        if (subscribed is IReadOnlyList<string> currentNames && HasSameNames(currentNames))
+        {
+            PruneReturnedResources();
+            return;
+        }
+
         string[] names = subscribed?.ToArray() ?? [];
         if (allowLegacyWildcard)
         {
@@ -64,19 +72,57 @@ public sealed class SotwSubscription : ISubscription
                 exact.Add(name);
             }
         }
-        if (!wildcard)
-        {
-            foreach (string name in returnedResources.Keys.ToArray())
-            {
-                if (!exact.Contains(name) && !MatchesPrefix(prefixes, name))
-                {
-                    returnedResources.Remove(name);
-                }
-            }
-        }
         IsWildcard = wildcard;
         subscribedResources = exact;
         subscribedPrefixes = prefixes;
+        previousNames = names;
+        PruneReturnedResources();
+    }
+
+    private bool HasSameNames(IReadOnlyList<string> currentNames)
+    {
+        if (previousNames is not { } previous || previous.Length != currentNames.Count)
+        {
+            return false;
+        }
+        // Compare the exact sequence so reordered input follows the original selection path.
+        for (int index = 0; index < previous.Length; index++)
+        {
+            if (previous[index] != currentNames[index])
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private void PruneReturnedResources()
+    {
+        if (IsWildcard)
+        {
+            return;
+        }
+        List<string>? removed = null;
+        foreach (string name in returnedResources.Keys)
+        {
+            if (!subscribedResources.Contains(name) && !MatchesPrefix(subscribedPrefixes, name))
+            {
+                (removed ??= []).Add(name);
+            }
+        }
+        if (removed is null)
+        {
+            return;
+        }
+
+        // A response can still use an internally shared map for stale-response filtering.
+        var writable = returnedResources as Dictionary<string, string>
+            ?? new Dictionary<string, string>(returnedResources, StringComparer.Ordinal);
+        foreach (string name in removed)
+        {
+            writable.Remove(name);
+        }
+        returnedResources = writable;
     }
 
     /// <summary>Copies returned metadata into the stream's mutable bookkeeping.</summary>
@@ -84,6 +130,18 @@ public sealed class SotwSubscription : ISubscription
     public void SetReturnedResources(IReadOnlyDictionary<string, string> resourceVersions)
     {
         returnedResources = new Dictionary<string, string>(resourceVersions, StringComparer.Ordinal);
+    }
+
+    internal void SetReturnedResourcesFromResponse(IReadOnlyDictionary<string, string> resourceVersions)
+    {
+        if (resourceVersions is SnapshotResourceVersions owned)
+        {
+            returnedResources = owned;
+        }
+        else
+        {
+            SetReturnedResources(resourceVersions);
+        }
     }
 
     /// <summary>Checks that all returned names still match the current subscription.</summary>

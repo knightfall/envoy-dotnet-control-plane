@@ -44,6 +44,24 @@ public sealed class SotwSubscriptionTests
         Assert.NotSame(versions, subscription.ReturnedResources);
     }
 
+    [Fact]
+    public void RepeatedNames_ReuseSubscriptionSetsAndRetainAnIndependentCopyOfTheRequest()
+    {
+        string[] names = ["a", "collection/*"];
+        var subscription = new SotwSubscription(names);
+        var exact = subscription.SubscribedResources;
+        var prefixes = subscription.SubscribedPrefixes;
+
+        subscription.SetResourceSubscription(names);
+        Assert.Same(exact, subscription.SubscribedResources);
+        Assert.Same(prefixes, subscription.SubscribedPrefixes);
+
+        names[0] = "b";
+        subscription.SetResourceSubscription(names);
+        Assert.Equal("b", Assert.Single(subscription.SubscribedResources));
+        Assert.Equal("a", Assert.Single(exact));
+    }
+
     [Theory]
     [InlineData(new string[] { }, new string[] { }, true)]
     [InlineData(new string[] { }, new[] { "a" }, false)]
