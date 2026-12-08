@@ -1,6 +1,6 @@
 # Performance and operational tuning
 
-This guide records measured xDS fan-out performance against pinned `envoyproxy/go-control-plane` (`67c5345367582741334e34ffc66a561b0ce32946`), container memory and GC behavior, Kestrel listen-backlog sizing for reconnect bursts, and practical operational tuning for .NET 10 deployments.
+This guide records measured xDS fan-out performance against pinned `envoyproxy/go-control-plane` (`67c5345367582741334e34ffc66a561b0ce32946`), container memory and GC behavior, Kestrel listen-backlog sizing for reconnect bursts, and practical operational tuning for .NET 10 deployments. The .NET measurements below used post-`1.0.0-rc.3` source builds (`6200fce` / `2f6e641`), not the published `1.0.0-rc.3` NuGet packages.
 
 ## Key takeaways
 
@@ -44,7 +44,7 @@ Measured rounds exceeding the 250 ms publication cadence:
 
 To test sustained memory behavior across repeated fleet reconnects, single-run soaks drove 1,000 clients against one shared 100-resource EDS snapshot at 250 ms intervals, reconnecting all clients every 120 rounds, followed by connected/disconnected GC checkpoints, node churn, and independent snapshots. Uncapped soaks ran for 960 rounds (~4 minutes); 512 MiB cgroup-capped soaks ran for 360 rounds (~90 seconds). Baselines are the archived same-host runs (not interleaved with the candidate).
 
-Prior to PR #154 (`ee34c2a`), clients that reconnected with `DeltaDiscoveryRequest.InitialResourceVersions` (`initial_resource_versions`) in a different key enumeration order from the snapshot's canonical order fell off the shared Delta version-map fast path and copied per-stream version state on every subsequent update. Commit `6200fce` (shipped with PR #154 at `2f6e641`) preserves shared canonical version maps across shuffled `initial_resource_versions` reconnects while keeping client removal wire order, shares matching exact subscription name lists, and indexes full SotW payload bytes.
+Prior to PR #154 (`ee34c2a`), clients that reconnected with `DeltaDiscoveryRequest.InitialResourceVersions` (`initial_resource_versions`) in a different key enumeration order from the snapshot's canonical order fell off the shared Delta version-map fast path and copied per-stream version state on every subsequent update. Commit `6200fce` (followed by `2f6e641` on PR #154, built from source after `1.0.0-rc.3` and not included in the published `1.0.0-rc.3` packages) preserves shared canonical version maps across shuffled `initial_resource_versions` reconnects while keeping client removal wire order, shares matching exact subscription name lists, and indexes full SotW payload bytes.
 
 ### Uncapped four-minute soak
 

@@ -240,7 +240,7 @@ Before running a control plane against a fleet of Envoy proxies, review the meas
 - **Clean up retired node keys.** Let a retired node's streams, watches and pending publications finish, then call `cache.ClearSnapshot(nodeId)` to release its retained snapshot and status. Do not call `ClearSnapshot` on an active proxy expecting Envoy to delete resources.
 - **Account for Envoy 1.40.1 protocol behaviors.**
   - Default SotW CDS treats payload-free heartbeats as empty CDS state and removes clusters; use caller-supplied Delta TTL envelopes if TTL refresh is required.
-  - Envoy 1.40.1 ACKs Delta EDS tombstones (`RemovedResources`) while retaining its last accepted endpoint assignment. Publish an empty `ClusterLoadAssignment` to clear endpoints.
+  - Envoy 1.40.1 ACKs Delta EDS tombstones (`RemovedResources`) while retaining its last accepted endpoint assignment. Publish a `ClusterLoadAssignment` with the same `ClusterName` and empty `Endpoints` to clear upstream endpoints.
 - **Know the intentional .NET stream limits and adaptations.**
   - `SnapshotCache` coordinates publications and heartbeats per cache key rather than cache-wide, so a slow node does not stall unrelated keys.
   - Established Delta streams resend explicitly requested resource names even when versions match (following the Envoy subscription contract; plain ACKs still wait for changes and initial reconnect requests still suppress unchanged versions).
