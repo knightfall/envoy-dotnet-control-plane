@@ -10,6 +10,7 @@ public sealed class Snapshot : IResourceSnapshot
     private readonly ResourceCollection?[] groups = new ResourceCollection?[(int)ResponseType.Unknown];
     private readonly object deltaGate = new();
     private SnapshotDeltaResources[]? deltaResources;
+    private SnapshotSotwPayloads? sotwPayloads;
 
     /// <summary>Creates a partial snapshot retaining messages and optional TTLs.</summary>
     /// <param name="version">The opaque version for supplied groups.</param>
@@ -67,6 +68,8 @@ public sealed class Snapshot : IResourceSnapshot
 
     /// <inheritdoc/>
     public IReadOnlyDictionary<string, string>? GetVersionMap(string typeUrl) => GetDeltaResources(typeUrl)?.Versions;
+
+    internal SnapshotSotwPayloads GetSotwPayloads() => LazyInitializer.EnsureInitialized(ref sotwPayloads);
 
     internal bool HasDeltaResources => Volatile.Read(ref deltaResources) is not null;
 

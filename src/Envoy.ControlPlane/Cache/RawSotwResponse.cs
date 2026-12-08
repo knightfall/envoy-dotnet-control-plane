@@ -12,13 +12,14 @@ internal sealed class RawSotwResponse : ISotwResponse
     private readonly Lazy<DiscoveryResponse> materialized;
 
     internal RawSotwResponse(DiscoveryRequest request, string version, IReadOnlyList<ResourceEntry> resources,
-        IReadOnlyDictionary<string, string> returned, ResponseContext context, bool heartbeat = false)
+        IReadOnlyDictionary<string, string> returned, ResponseContext context, bool heartbeat = false,
+        SnapshotSotwPayloads? payloads = null)
     {
         Request = request;
         ResponseVersion = version;
         ReturnedResources = returned;
         Context = context;
-        materialized = new Lazy<DiscoveryResponse>(() => Build(resources, heartbeat));
+        materialized = new Lazy<DiscoveryResponse>(() => Build(resources, heartbeat, payloads));
     }
 
     public DiscoveryRequest Request { get; }
@@ -27,7 +28,7 @@ internal sealed class RawSotwResponse : ISotwResponse
     public ResponseContext Context { get; }
     public DiscoveryResponse GetDiscoveryResponse() => materialized.Value;
 
-    private DiscoveryResponse Build(IReadOnlyList<ResourceEntry> resources, bool heartbeat)
+    private DiscoveryResponse Build(IReadOnlyList<ResourceEntry> resources, bool heartbeat, SnapshotSotwPayloads? payloads)
     {
         var response = new DiscoveryResponse { TypeUrl = Request.TypeUrl, VersionInfo = ResponseVersion };
         foreach (var entry in resources)
@@ -39,7 +40,7 @@ internal sealed class RawSotwResponse : ISotwResponse
                 {
                     Name = ResourceCatalog.GetName(entry.Resource),
                     Ttl = Duration.FromTimeSpan(ttl),
-                    Resource_ = heartbeat ? null : BuildPayload(entry),
+                    Resource_ = heartbeat ? null : BuildPayload(entry, payloads),
                 };
                 payload = new Any
                 {
@@ -49,16 +50,16 @@ internal sealed class RawSotwResponse : ISotwResponse
             }
             else
             {
-                payload = BuildPayload(entry);
+                payload = BuildPayload(entry, payloads);
             }
             response.Resources.Add(payload);
         }
         return response;
     }
 
-    private Any BuildPayload(ResourceEntry entry) => new()
+    private Any BuildPayload(ResourceEntry entry, SnapshotSotwPayloads? payloads) => new()
     {
         TypeUrl = Request.TypeUrl,
-        Value = ResourceSerialization.SerializeByteString(entry.Resource),
+        Value = payloads?.Get(entry) ?? ResourceSerialization.SerializeByteString(entry.Resource),
     };
 }
