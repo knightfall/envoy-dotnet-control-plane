@@ -233,7 +233,8 @@ internal sealed class EnvoyProxyContainer : IAsyncDisposable
             """;
     }
 
-    internal static string RenderSplitBootstrap(string nodeId, int managementPort, bool delta = false) =>
+    internal static string RenderSplitBootstrap(string nodeId, int managementPort, bool delta = false,
+        string managementCluster = "xds", string extraClusters = "") =>
         RenderBootstrap(nodeId, managementPort, $$"""
             dynamic_resources:
               cds_config: &grpc_source
@@ -243,9 +244,9 @@ internal sealed class EnvoyProxyContainer : IAsyncDisposable
                   transport_api_version: V3
                   set_node_on_first_message_only: true
                   grpc_services:
-                  - envoy_grpc: { cluster_name: xds }
+                  - envoy_grpc: { cluster_name: {{managementCluster}} }
               lds_config: *grpc_source
-            """);
+            """, managementCluster: managementCluster, extraClusters: extraClusters);
 
     internal static string RenderRestBootstrap(string nodeId, int managementPort) =>
         RenderBootstrap(nodeId, managementPort, string.Create(CultureInfo.InvariantCulture, $$"""
@@ -262,9 +263,13 @@ internal sealed class EnvoyProxyContainer : IAsyncDisposable
             """), rest: true);
 
     private static string RenderBootstrap(string nodeId, int managementPort, string dynamicResources, bool rest = false,
-        string transportSocket = "", string nodeCluster = "integration", string managementHost = ManagementHostname)
+        string transportSocket = "", string nodeCluster = "integration", string managementHost = ManagementHostname,
+        string managementCluster = "xds", string extraClusters = "")
     {
-        string managementCluster = rest ? RestCluster : "xds";
+        if (rest)
+        {
+            managementCluster = RestCluster;
+        }
         string protocolOptions = rest ? "http_protocol_options" : "http2_protocol_options";
         return string.Create(CultureInfo.InvariantCulture, $$"""
             admin:
@@ -292,6 +297,7 @@ internal sealed class EnvoyProxyContainer : IAsyncDisposable
                     - endpoint:
                         address:
                           socket_address: { address: {{JsonSerializer.Serialize(managementHost)}}, port_value: {{managementPort}} }
+            {{extraClusters}}
             """);
     }
 }

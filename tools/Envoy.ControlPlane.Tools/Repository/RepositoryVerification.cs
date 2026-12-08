@@ -16,6 +16,7 @@ internal static class RepositoryVerification
             string[] testProjects = DiscoverDockerFreeTestProjects(Solution);
             Require(testProjects.Length > 0, "The solution has no declared Docker-free test projects");
             await ValidationVerification.VerifyInputsAsync();
+            await EnvoyReplayFixture.RunAsync(generate: false);
             await BuildProcess.RunAsync("dotnet", ["restore", Solution, "--locked-mode"]);
             await BuildProcess.RunAsync("dotnet", ["build", Solution, "--configuration", "Release", "--no-restore"]);
             string testResults = Path.GetFullPath(BindingPaths.InputsDirectory + "/results/repository");

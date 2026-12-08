@@ -19,6 +19,7 @@ on:
       - examples/Envoy.ControlPlane.Example/**
       - tests/Envoy.ControlPlane.EnvoyProbe/**
       - tests/Envoy.ControlPlane.Integration.Tests/**
+      - tests/resources/GoOracle/**
       - tests/resources/envoy/**
       - tests/resources/envoy-images.lock.json
       - tests/validation/PgvConformance/**
@@ -75,6 +76,10 @@ jobs:
           cache-dependency-path: tests/resources/GoOracle/go.sum
       - name: Restore pinned repository tooling
         run: dotnet restore tools/Envoy.ControlPlane.Tools --locked-mode
+      - name: Verify the upstream split-Delta replay fixture
+        env:
+          GOTOOLCHAIN: local
+        run: dotnet run --project tools/Envoy.ControlPlane.Tools --configuration Release --no-restore -- envoy replay-fixture verify
       - name: Generate verified discovery contracts through Buf
         id: bindings
         run: dotnet run --project tools/Envoy.ControlPlane.Tools --configuration Release --no-restore -- bindings generate --cache ../upstream-sources

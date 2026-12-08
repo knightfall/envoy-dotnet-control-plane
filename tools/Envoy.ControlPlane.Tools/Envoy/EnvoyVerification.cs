@@ -17,9 +17,14 @@ internal static class EnvoyVerification
     {
         try
         {
-            Require(args is ["verify"], "Usage: envoy verify (requires Docker and generated bindings)");
-            Require(OperatingSystem.IsLinux() || OperatingSystem.IsMacOS(), "Envoy integration supports Linux/macOS Docker clients");
             Environment.CurrentDirectory = RepositoryPaths.FindRepositoryRoot();
+            if (args is ["replay-fixture", "generate" or "verify"])
+            {
+                await EnvoyReplayFixture.RunAsync(generate: args[1] == "generate");
+                return 0;
+            }
+            Require(args is ["verify"], "Usage: envoy verify | envoy replay-fixture <generate|verify>");
+            Require(OperatingSystem.IsLinux() || OperatingSystem.IsMacOS(), "Envoy integration supports Linux/macOS Docker clients");
             await VerifyAsync();
             return 0;
         }

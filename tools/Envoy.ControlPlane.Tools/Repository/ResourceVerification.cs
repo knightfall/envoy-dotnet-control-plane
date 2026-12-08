@@ -21,18 +21,18 @@ internal static class ResourceVerification
         await BuildProcess.RunAsync("go", ["run", "-mod=readonly", ".", Path.GetFullPath(report), output], directory);
     }
 
-    internal static async Task VerifyGoModulesAsync()
+    internal static async Task<string> VerifyGoModulesAsync(IReadOnlyDictionary<string, string>? environment = null)
     {
         const string directory = "tests/resources/GoOracle";
         string revision = JsonNode.Parse(File.ReadAllText("upstream-baseline.json"))!["goControlPlane"]!["commit"]!.GetValue<string>();
         foreach (string module in new[] { "github.com/envoyproxy/go-control-plane", "github.com/envoyproxy/go-control-plane/envoy",
                      "github.com/envoyproxy/go-control-plane/ratelimit" })
         {
-            string metadata = await BuildProcess.RunAsync("go", ["list", "-mod=readonly", "-m", "-json", module], directory);
+            string metadata = await BuildProcess.RunAsync("go", ["list", "-mod=readonly", "-m", "-json", module], directory, environment);
             var resolved = JsonNode.Parse(metadata)!;
             Require(resolved["Replace"] is null && resolved["Version"]!.GetValue<string>().EndsWith("-" + revision[..12], StringComparison.Ordinal),
                 "Snapshot oracle module differs from the pinned Go baseline: " + module);
         }
-
+        return revision;
     }
 }
