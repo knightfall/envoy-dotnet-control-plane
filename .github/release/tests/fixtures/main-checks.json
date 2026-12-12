@@ -1,7 +1,7 @@
 {
   "provenance": {
-    "source": "https://api.github.com/repos/knightfall/envoy-dotnet-control-plane/commits/62a9bef2a74b3c829937bc52bc28396d64c4c500/check-runs",
-    "commit": "62a9bef2a74b3c829937bc52bc28396d64c4c500",
+    "source": "https://api.github.com/repos/knightfall/envoy-dotnet-control-plane/commits/a4bde24d1e4c75314d13a665e46992e5629a664e/check-runs",
+    "commit": "a4bde24d1e4c75314d13a665e46992e5629a664e",
     "note": "Selected main CI names, application identities and successful outcomes. GitHub emits its aggregate CodeQL check on PR commits, not main."
   },
   "check_runs": [
@@ -87,6 +87,22 @@
     },
     {
       "name": "Workflow locks and security",
+      "status": "completed",
+      "conclusion": "success",
+      "app": {
+        "slug": "github-actions"
+      }
+    },
+    {
+      "name": "Envoy v1.40.1 SotW, Delta and TTL (Linux amd64)",
+      "status": "completed",
+      "conclusion": "success",
+      "app": {
+        "slug": "github-actions"
+      }
+    },
+    {
+      "name": "Envoy v1.40.1 SotW, Delta and TTL (Linux arm64)",
       "status": "completed",
       "conclusion": "success",
       "app": {

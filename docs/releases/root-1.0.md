@@ -1,5 +1,7 @@
 # Root 1.0 release preparation
 
+For the stable version, see the [1.0.0 notes and API review](1.0.0.md) and [protected publication procedure](PUBLISHING.md). The checklist below records the original prerelease.
+
 T25 prepared the root candidate and its review evidence. The optional evaluator passed its separate T26 declared-scope gate in PR #73 and retains its separate dependency graph and documented exceptions. All five packages were subsequently published as [1.0.0-rc.1](https://github.com/knightfall/envoy-dotnet-control-plane/releases/tag/v1.0.0-rc.1); [issue #74](https://github.com/knightfall/envoy-dotnet-control-plane/issues/74) records the protected publication and verification evidence.
 
 ## Candidate identity and version

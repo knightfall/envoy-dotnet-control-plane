@@ -6,4 +6,4 @@ Please report suspected vulnerabilities privately using [GitHub's private vulner
 
 ## Supported versions
 
-This project is prerelease software. Include the package version and source revision in your report; maintainers will assess affected versions and available fixes on a case-by-case basis.
+Include the package version and source revision in your report. Maintainers assess affected versions and available fixes on a case-by-case basis.
