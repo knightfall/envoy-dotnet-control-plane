@@ -2,23 +2,10 @@ param([Parameter(Mandatory)][string]$ReleaseDirectory)
 $ErrorActionPreference = 'Stop'
 $policy = Get-Content "$PSScriptRoot/policy.json" -Raw | ConvertFrom-Json
 $tag = "v$($policy.version)"
-$isPrerelease = [bool]([semver]$policy.version).PreReleaseLabel
-
-function Get-VerifiedRelease {
-    $release = gh release view $tag --repo $policy.repository --json assets,isPrerelease | ConvertFrom-Json
-    if ($LASTEXITCODE -ne 0) { throw 'Cannot inspect existing release assets' }
-    if ($release.isPrerelease -ne $isPrerelease) { throw "GitHub release prerelease status does not match $tag" }
-    return $release
-}
-
 $existingPath = Join-Path $env:RUNNER_TEMP 'existing-packages.json'
 python3 "$PSScriptRoot/check_existing.py" $ReleaseDirectory $existingPath
 if ($LASTEXITCODE -ne 0) { throw 'Existing registry versions conflict with the verified candidate or could not be checked' }
 $existing = Get-Content $existingPath -Raw | ConvertFrom-Json
-# Reject an incorrectly classified draft before retrying any registry uploads.
-gh release view $tag --repo $policy.repository *> $null
-$createDraft = $LASTEXITCODE -ne 0
-if (!$createDraft) { $release = Get-VerifiedRelease }
 foreach ($id in $policy.packages) {
     $package = Join-Path $ReleaseDirectory "packages/$id.$($policy.version).nupkg"
     # Only duplicates already compared with this candidate may be skipped.
@@ -47,14 +34,13 @@ foreach ($bundle in @(@('provenance', $env:PROVENANCE_BUNDLE), @('build-sbom', $
 }
 python3 "$PSScriptRoot/release_archive.py" $ReleaseDirectory "$assets/release-evidence.zip"
 if ($LASTEXITCODE -ne 0) { throw 'Cannot archive the complete release evidence' }
-if ($createDraft) {
-    $releaseOptions = @()
-    if ($isPrerelease) { $releaseOptions = @('--prerelease') }
-    gh release create $tag --repo $policy.repository --verify-tag --draft @releaseOptions --title $tag --notes-file "docs/releases/$($policy.version).md"
+gh release view $tag --repo $policy.repository *> $null
+if ($LASTEXITCODE -ne 0) {
+    gh release create $tag --repo $policy.repository --verify-tag --draft --prerelease --title $tag --notes-file "docs/releases/$($policy.version).md"
     if ($LASTEXITCODE -ne 0) { throw 'Cannot create draft release' }
-    $release = Get-VerifiedRelease
 }
-$existing = $release.assets.name
+$existing = (gh release view $tag --repo $policy.repository --json assets | ConvertFrom-Json).assets.name
+if ($LASTEXITCODE -ne 0) { throw 'Cannot inspect existing release assets' }
 foreach ($file in Get-ChildItem $assets -File) {
     if ($existing -contains $file.Name) {
         $previous = Join-Path $env:RUNNER_TEMP ('previous-' + [guid]::NewGuid().ToString('N'))

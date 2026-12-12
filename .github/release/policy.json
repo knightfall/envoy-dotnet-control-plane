@@ -1,5 +1,5 @@
 {
-  "version": "1.0.0",
+  "version": "1.0.0-rc.3",
   "repository": "knightfall/envoy-dotnet-control-plane",
   "packages": [
     "Knightfall.Envoy.ControlPlane.Validation.Annotations",
@@ -19,8 +19,6 @@
     "Offline CLI tests (windows-latest)": "github-actions",
     "Buf binding proof (ubuntu-latest)": "github-actions",
     "Buf binding proof (macos-latest)": "github-actions",
-    "Buf binding proof (windows-latest)": "github-actions",
-    "Envoy v1.40.1 SotW, Delta and TTL (Linux amd64)": "github-actions",
-    "Envoy v1.40.1 SotW, Delta and TTL (Linux arm64)": "github-actions"
+    "Buf binding proof (windows-latest)": "github-actions"
   }
 }

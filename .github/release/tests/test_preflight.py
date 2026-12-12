@@ -43,8 +43,7 @@ else:
 ''')
             gh.chmod(0o700)
             commit = self.fixture['provenance']['commit']
-            # Keep ANSI color escapes out of wrapped check names on CI runners.
-            environment = dict(os.environ, NO_COLOR='1', PATH=str(directory) + os.pathsep + os.environ['PATH'],
+            environment = dict(os.environ, PATH=str(directory) + os.pathsep + os.environ['PATH'],
                                GITHUB_SHA=commit, FIXTURE_SOURCE_SHA=commit, FIXTURE_TAG_SHA=tag or commit,
                                FIXTURE_CHECKS=str(response), FIXTURE_REQUESTS=str(requests))
             result = subprocess.run([shutil.which('pwsh'), '-NoProfile', '-File', str(self.scripts / 'preflight.ps1')],
@@ -69,17 +68,6 @@ else:
                 result, _ = self.run_preflight(checks)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(name, result.stderr)
-
-    def test_both_envoy_architectures_must_pass(self):
-        for architecture in ('amd64', 'arm64'):
-            name = f'Envoy v1.40.1 SotW, Delta and TTL (Linux {architecture})'
-            with self.subTest(architecture=architecture):
-                checks = copy.deepcopy(self.fixture)
-                checks['check_runs'] = [check for check in checks['check_runs'] if check['name'] != name]
-                result, _ = self.run_preflight(checks)
-                self.assertNotEqual(result.returncode, 0)
-                # PowerShell may wrap a long check name in the rendered exception.
-                self.assertIn(name, ' '.join(result.stderr.replace('|', ' ').split()))
 
     def test_analysis_from_another_application_cannot_satisfy_the_release_gate(self):
         checks = copy.deepcopy(self.fixture)

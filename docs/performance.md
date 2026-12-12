@@ -1,6 +1,6 @@
 # Performance and operational tuning
 
-This guide records measured xDS fan-out performance against pinned `envoyproxy/go-control-plane` (`67c5345367582741334e34ffc66a561b0ce32946`), container memory and GC behavior, Kestrel listen-backlog sizing for reconnect bursts, and practical operational tuning for .NET 10 deployments. The candidate network trials used post-`1.0.0-rc.3` source builds (`2f6e641` for the matched Go/.NET trials and `6200fce` for the candidate soaks). Baseline soaks, listen-backlog trials, and 100-client warmup attribution runs used the archived PR #153 build (`0549daa`, whose Git tree matches merged `ee34c2a`), and the historical transport micro-probe used `6bcdf28`. The separate [LinearCache trials](#linearcache-wildcard-fan-out) measure the 1.0.0 source in process and over loopback gRPC.
+This guide records measured xDS fan-out performance against pinned `envoyproxy/go-control-plane` (`67c5345367582741334e34ffc66a561b0ce32946`), container memory and GC behavior, Kestrel listen-backlog sizing for reconnect bursts, and practical operational tuning for .NET 10 deployments. The candidate network trials used post-`1.0.0-rc.3` source builds (`2f6e641` for the matched Go/.NET trials and `6200fce` for the candidate soaks). Baseline soaks, listen-backlog trials, and 100-client warmup attribution runs used the archived PR #153 build (`0549daa`, whose Git tree matches merged `ee34c2a`), and the historical transport micro-probe used `6bcdf28`. The separate [LinearCache trials](#linearcache-wildcard-fan-out) measure the optimized source in process and over loopback gRPC.
 
 ## Key takeaways
 
@@ -143,7 +143,7 @@ Expect higher CPU and occasional tail latency during initial process startup whi
 
 Use `LinearCache` for one node-independent collection. When wildcard clients match the same cache revision in the same key order, the cache now selects changes once per publication for that group in each mode. It shares read-only version maps and builds a separate response envelope for each watch. Different revisions stay separate, and differing key orders and explicit Delta resends still require individual evaluation. The cache still serializes publications, so a blocked writer can delay the next update.
 
-The comparison used the same .NET 10 driver against `a4bde24` and the 1.0.0 source with ADS byte accounting enabled. Each stream watched the whole route collection. Each round changed one route and waited for every stream to receive its response, ACK it and register its next watch. The driver checked response counts, nonces and updated payloads and verified that closing the streams released all registrations.
+The comparison used the same .NET 10 driver against `a4bde24` and the Core sources from `a7c439b` with ADS byte accounting enabled. Each stream watched the whole route collection. Each round changed one route and waited for every stream to receive its response, ACK it and register its next watch. The driver checked response counts, nonces and updated payloads and verified that closing the streams released all registrations.
 
 ### In-process ADS
 
