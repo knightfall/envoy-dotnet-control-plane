@@ -36,7 +36,7 @@ NuGet repository signing adds `.signature.p7s` and changes archive bytes. Verify
 
 ## Release procedure
 
-1. Prepare a release PR with the package version, project dependency locks, policy, provenance locator, publish workflow paths and tag, and `docs/releases/<version>.md`. Merge after automatic Codex review and required CI pass for the current PR head.
+1. Prepare a release PR with the package version, project dependency locks, policy, provenance locator, publish workflow paths and tag, and `docs/releases/<version>.md`. Wait for automatic Codex review and required CI on the current PR head. For 1.0.0, then run the [24-hour tolerance test](1.0.0-tolerance.md), retain the detailed record and review it before merging. This is a manual release check. A successful candidate build alone does not complete it.
 2. Wait for required main CI on the merged commit. Confirm the NuGet trusted publisher policy and package ownership, then create the protected lightweight release tag at that exact commit. Existing tags are never moved.
 3. Dispatch `publish.yaml` on main with `publish: true`. Review the build/SBOM artifacts and approve its pending `production` deployment in GitHub. A dry dispatch defaults to `publish: false` and produces no registry writes or signing credentials.
 4. Verify that both registry consumers pass and that the workflow announces the GitHub release with its packages, symbols, SBOMs and attestation bundles. Record the run, commit and release links for the version.

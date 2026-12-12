@@ -43,7 +43,8 @@ else:
 ''')
             gh.chmod(0o700)
             commit = self.fixture['provenance']['commit']
-            environment = dict(os.environ, PATH=str(directory) + os.pathsep + os.environ['PATH'],
+            # Keep ANSI color escapes out of wrapped check names on CI runners.
+            environment = dict(os.environ, NO_COLOR='1', PATH=str(directory) + os.pathsep + os.environ['PATH'],
                                GITHUB_SHA=commit, FIXTURE_SOURCE_SHA=commit, FIXTURE_TAG_SHA=tag or commit,
                                FIXTURE_CHECKS=str(response), FIXTURE_REQUESTS=str(requests))
             result = subprocess.run([shutil.which('pwsh'), '-NoProfile', '-File', str(self.scripts / 'preflight.ps1')],
