@@ -128,7 +128,7 @@ dotnet run --project tools/Envoy.ControlPlane.Tools -- workflows verify --cache 
 dotnet run --project tools/Envoy.ControlPlane.Tools -- release prepare --output <new-output-directory> --cache <external-tool-cache>
 ```
 
-`workflows verify` runs actionlint, zizmor and the native Actions lock verifier. It needs network access for lock provenance verification; it does not regenerate `actions.lock` or change repository protections. Pinned tool downloads are verified before execution.
+`workflows verify` runs actionlint, zizmor and the native Actions lock verifier. It checks that each action uses a full version tag or the locked commit SHA. The test reporter must use the full locked SHA in every step. A branch name in lock provenance can still describe the origin of that commit. The command needs network access for provenance verification and leaves `actions.lock` and repository protections unchanged. Pinned tool downloads are verified before execution.
 
 `release prepare` requires a clean committed checkout and a successful `repository verify` snapshot for that exact commit, including current validation coverage. It checks the five package/symbol pairs against their expected identities, versions and source commit, copies verification evidence, generates source/build SPDX SBOMs, validates the build SBOM and locked dependency inventory, then writes a file-digest manifest. The output directory must not already exist. The version comes from [.github/release/policy.json](../.github/release/policy.json). Signing and publishing use the separate [protected publication process](../docs/releases/PUBLISHING.md).
 

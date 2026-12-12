@@ -9,7 +9,7 @@ public enum SotwProtocolError
     /// <summary>The request or current response watch ended without a usable value.</summary>
     Unavailable = 1,
 
-    /// <summary>An ADS request exceeded the stream's distinct resource type limit.</summary>
+    /// <summary>An ADS request exceeded the stream's resource type or aggregate request byte limit.</summary>
     ResourceExhausted = 2,
 }
 

@@ -161,7 +161,14 @@ public sealed class DeltaSubscription : ISubscription
 
     internal void SetReturnedResourcesFromResponse(IReadOnlyDictionary<string, string> resourceVersions, bool orderedSnapshotVersions = false)
     {
-        if (resourceVersions is SnapshotResourceVersions or OrderedDeltaVersions)
+        if (resourceVersions is LinearResourceVersions)
+        {
+            OrderedSnapshotVersions = null;
+            returnedResources = resourceVersions;
+            removedReturnedNames = false;
+            ClearPendingChanges();
+        }
+        else if (resourceVersions is SnapshotResourceVersions or OrderedDeltaVersions)
         {
             var snapshot = resourceVersions is OrderedDeltaVersions ordered
                 ? ordered.Snapshot : (SnapshotResourceVersions)resourceVersions;

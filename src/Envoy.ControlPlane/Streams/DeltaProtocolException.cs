@@ -9,7 +9,7 @@ public enum DeltaProtocolError
     /// <summary>The request or response channel ended without a usable value.</summary>
     Unavailable = 1,
 
-    /// <summary>A request exceeded the stream's distinct resource type or subscription limit.</summary>
+    /// <summary>A request exceeded the stream's resource type, aggregate request byte or subscription limit.</summary>
     ResourceExhausted = 2,
 }
 

@@ -1,10 +1,61 @@
 // Copyright 2020 Envoyproxy Authors. SPDX-License-Identifier: Apache-2.0
 using Envoy.ControlPlane.Resources;
+using Envoy.ControlPlane.Streams;
 
 namespace Envoy.ControlPlane.Cache;
 
 public sealed partial class LinearCache
 {
+    private object? wildcardState;
+    private Selection? initialSotw;
+    private Selection? initialDelta;
+
+    private Selection? SelectForWatch(ISubscription subscription, bool delta, bool replyEvenIfEmpty, out ulong? alignedVersion)
+    {
+        alignedVersion = null;
+        if (subscription is (SotwSubscription or DeltaSubscription) && subscription.IsWildcard)
+        {
+            if (replyEvenIfEmpty && subscription.ReturnedResources.Count == 0)
+            {
+                // The selection is private to this cache revision. Envelopes remain per request.
+                if (delta)
+                {
+                    return initialDelta ??= Select(subscription, delta, replyEvenIfEmpty);
+                }
+                return initialSotw ??= Select(subscription, delta, replyEvenIfEmpty);
+            }
+            if (!replyEvenIfEmpty && MatchesWildcardState(subscription, delta))
+            {
+                alignedVersion = version;
+                return null;
+            }
+        }
+        return Select(subscription, delta, replyEvenIfEmpty);
+    }
+
+    private bool MatchesWildcardState(ISubscription subscription, bool delta)
+    {
+        if (subscription.ReturnedResources.Count != resources.Count || (delta && subscription.DeltaResourcesToResend is not null))
+        {
+            return false;
+        }
+        if (subscription.ReturnedResources is LinearResourceVersions versions && versions.Matches(wildcardState, delta))
+        {
+            return true;
+        }
+        // A reconnect can have identical versions in a different order. Preserve
+        // that order for subsequent Delta removals.
+        using var known = subscription.ReturnedResources.GetEnumerator();
+        foreach (var resource in resources.Values)
+        {
+            if (!known.MoveNext() || known.Current.Key != resource.Name || known.Current.Value != resource.GetVersion(delta))
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
     private Selection? Select(ISubscription subscription, bool delta, bool replyEvenIfEmpty)
     {
         var matched = GetSubscribedResources(subscription);
@@ -46,6 +97,17 @@ public sealed partial class LinearCache
         {
             returned.Remove(name);
         }
+        if (subscription is (SotwSubscription or DeltaSubscription) && subscription.IsWildcard)
+        {
+            // Dictionary insertions after a deletion can change enumeration order.
+            object? state = null;
+            if (known.Count == 0 || returned.Keys.SequenceEqual(resources.Keys, StringComparer.Ordinal))
+            {
+                wildcardState ??= new object();
+                state = wildcardState;
+            }
+            return new Selection(selected, removed, new LinearResourceVersions(returned, state, delta));
+        }
         return new Selection(selected, removed, returned);
     }
 
@@ -82,5 +144,5 @@ public sealed partial class LinearCache
     private static bool MatchesPrefix(ISubscription subscription, string name) =>
         subscription.SubscribedPrefixes.Any(prefix => name.StartsWith(prefix, StringComparison.Ordinal));
 
-    private sealed record Selection(List<LinearResource> Resources, List<string> Removed, Dictionary<string, string> Returned);
+    private sealed record Selection(List<LinearResource> Resources, List<string> Removed, IReadOnlyDictionary<string, string> Returned);
 }

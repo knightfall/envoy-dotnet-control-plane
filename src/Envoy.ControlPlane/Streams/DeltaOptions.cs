@@ -6,6 +6,9 @@ public sealed class DeltaOptions
     /// <summary>Gets the maximum number of distinct resource types accepted during the life of an ADS stream.</summary>
     public int MaxAdsResourceTypes { get; init; } = 64;
 
+    /// <summary>Gets the positive aggregate byte limit for the latest normalized request per ADS type, measured by protobuf size. Defaults to 4 MiB.</summary>
+    public int MaxAdsRequestBytes { get; init; } = AdsRequestBudget.DefaultLimit;
+
     /// <summary>Gets the maximum number of retained explicit names, prefixes, pending wildcard resets, and client version map entries across one Delta stream.</summary>
     public int MaxSubscriptionEntries { get; init; } = 16_384;
 

@@ -26,6 +26,7 @@ public sealed class DeltaServer
         this.callbacks = callbacks;
         this.options = options ?? new DeltaOptions();
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(this.options.MaxAdsResourceTypes, nameof(DeltaOptions.MaxAdsResourceTypes));
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(this.options.MaxAdsRequestBytes, nameof(DeltaOptions.MaxAdsRequestBytes));
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(this.options.MaxSubscriptionEntries, nameof(DeltaOptions.MaxSubscriptionEntries));
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(this.options.MaxSubscriptionCharacters, nameof(DeltaOptions.MaxSubscriptionCharacters));
         this.shutdown = shutdown;

@@ -13,7 +13,10 @@ public sealed partial class LinearCache
     private long nextWatchId;
 
     /// <inheritdoc/>
-    public IDisposable CreateWatch(DiscoveryRequest request, ISubscription subscription, ChannelWriter<ISotwResponse> responses)
+    public IDisposable CreateWatch(DiscoveryRequest request, ISubscription subscription, ChannelWriter<ISotwResponse> responses) =>
+        CreateWatch(request, subscription, responses, streamWriter: false);
+
+    internal IDisposable CreateWatch(DiscoveryRequest request, ISubscription subscription, ChannelWriter<ISotwResponse> responses, bool streamWriter)
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(subscription);
@@ -22,25 +25,28 @@ public sealed partial class LinearCache
         ISotwResponse immediateResponse;
         lock (gate)
         {
-            var selection = Select(subscription, delta: false,
-                replyEvenIfEmpty: request.VersionInfo.Length == 0 || !request.VersionInfo.StartsWith(versionPrefix, StringComparison.Ordinal));
+            bool replyEvenIfEmpty = request.VersionInfo.Length == 0 || !request.VersionInfo.StartsWith(versionPrefix, StringComparison.Ordinal);
+            var selection = SelectForWatch(subscription, delta: false, replyEvenIfEmpty, out var alignedVersion);
             if (selection is null)
             {
                 long watchId = ++nextWatchId;
-                var registration = new ResponseWatchRegistration<ISotwResponse>(gate, responses, () => RemoveWatch(watchId));
-                TrackWatch(watchId, new PendingWatch(subscription, false, (selected, currentVersion, cancellation) =>
+                var registration = new ResponseWatchRegistration<ISotwResponse>(gate, responses, () => RemoveWatch(watchId), streamWriter);
+                TrackWatch(watchId, new PendingWatch(subscription, false, alignedVersion, (selected, currentVersion, cancellation) =>
                     registration.DeliverAsync(new LinearSotwResponse(request, currentVersion, selected.Resources, selected.Returned), cancellation)));
                 return registration;
             }
             immediateResponse = new LinearSotwResponse(request, CurrentVersion, selection.Resources, selection.Returned);
         }
-        var immediate = new ResponseWatchRegistration<ISotwResponse>(gate, responses, null);
+        var immediate = new ResponseWatchRegistration<ISotwResponse>(gate, responses, null, streamWriter);
         _ = immediate.DeliverAsync(immediateResponse, default);
         return immediate;
     }
 
     /// <inheritdoc/>
-    public IDisposable CreateDeltaWatch(DeltaDiscoveryRequest request, ISubscription subscription, ChannelWriter<IDeltaResponse> responses)
+    public IDisposable CreateDeltaWatch(DeltaDiscoveryRequest request, ISubscription subscription, ChannelWriter<IDeltaResponse> responses) =>
+        CreateDeltaWatch(request, subscription, responses, streamWriter: false);
+
+    internal IDisposable CreateDeltaWatch(DeltaDiscoveryRequest request, ISubscription subscription, ChannelWriter<IDeltaResponse> responses, bool streamWriter)
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(subscription);
@@ -49,18 +55,19 @@ public sealed partial class LinearCache
         IDeltaResponse immediateResponse;
         lock (gate)
         {
-            var selection = Select(subscription, delta: true, replyEvenIfEmpty: subscription.IsWildcard && request.ResponseNonce.Length == 0);
+            bool replyEvenIfEmpty = subscription.IsWildcard && request.ResponseNonce.Length == 0;
+            var selection = SelectForWatch(subscription, delta: true, replyEvenIfEmpty, out var alignedVersion);
             if (selection is null)
             {
                 long watchId = ++nextWatchId;
-                var registration = new ResponseWatchRegistration<IDeltaResponse>(gate, responses, () => RemoveWatch(watchId));
-                TrackWatch(watchId, new PendingWatch(subscription, true, (selected, currentVersion, cancellation) =>
+                var registration = new ResponseWatchRegistration<IDeltaResponse>(gate, responses, () => RemoveWatch(watchId), streamWriter);
+                TrackWatch(watchId, new PendingWatch(subscription, true, alignedVersion, (selected, currentVersion, cancellation) =>
                     registration.DeliverAsync(new LinearDeltaResponse(request, currentVersion, selected.Resources, selected.Removed, selected.Returned), cancellation)));
                 return registration;
             }
             immediateResponse = new LinearDeltaResponse(request, CurrentVersion, selection.Resources, selection.Removed, selection.Returned);
         }
-        var immediate = new ResponseWatchRegistration<IDeltaResponse>(gate, responses, null);
+        var immediate = new ResponseWatchRegistration<IDeltaResponse>(gate, responses, null, streamWriter);
         _ = immediate.DeliverAsync(immediateResponse, default);
         return immediate;
     }
@@ -144,14 +151,32 @@ public sealed partial class LinearCache
                 }
             }
         }
+        Dictionary<(ulong Version, bool Delta), Selection?>? wildcardSelections = null;
+        string? selectedVersion = null;
         foreach (long watchId in triggered)
         {
             var watch = watches[watchId];
-            var selection = Select(watch.Subscription, watch.Delta, replyEvenIfEmpty: false);
+            Selection? selection;
+            // Unchanged Delta payloads can leave whole groups waiting. Keep
+            // different starting revisions separate in case a write was canceled.
+            if (watch.AlignedVersion is ulong alignedVersion)
+            {
+                wildcardSelections ??= [];
+                var key = (alignedVersion, watch.Delta);
+                if (!wildcardSelections.TryGetValue(key, out selection))
+                {
+                    selection = Select(watch.Subscription, watch.Delta, replyEvenIfEmpty: false);
+                    wildcardSelections.Add(key, selection);
+                }
+            }
+            else
+            {
+                selection = Select(watch.Subscription, watch.Delta, replyEvenIfEmpty: false);
+            }
             if (selection is not null)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                string selectedVersion = CurrentVersion;
+                selectedVersion ??= CurrentVersion;
                 deliveries.Add(() => watch.Deliver(selection, selectedVersion, cancellationToken));
             }
         }
@@ -208,5 +233,6 @@ public sealed partial class LinearCache
         }
     }
 
-    private sealed record PendingWatch(ISubscription Subscription, bool Delta, Func<Selection, string, CancellationToken, Task<bool>> Deliver);
+    private sealed record PendingWatch(ISubscription Subscription, bool Delta, ulong? AlignedVersion,
+        Func<Selection, string, CancellationToken, Task<bool>> Deliver);
 }

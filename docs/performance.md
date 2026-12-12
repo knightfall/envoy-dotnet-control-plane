@@ -1,6 +1,6 @@
 # Performance and operational tuning
 
-This guide records measured xDS fan-out performance against pinned `envoyproxy/go-control-plane` (`67c5345367582741334e34ffc66a561b0ce32946`), container memory and GC behavior, Kestrel listen-backlog sizing for reconnect bursts, and practical operational tuning for .NET 10 deployments. Candidate .NET measurements used post-`1.0.0-rc.3` source builds (`2f6e641` for the matched Go/.NET trials and `6200fce` for the candidate soaks), not the published `1.0.0-rc.3` NuGet packages. Baseline soaks, listen-backlog trials, and 100-client warmup attribution runs used the archived PR #153 build (`0549daa`, whose Git tree matches merged `ee34c2a`), and the historical transport micro-probe used `6bcdf28`.
+This guide records measured xDS fan-out performance against pinned `envoyproxy/go-control-plane` (`67c5345367582741334e34ffc66a561b0ce32946`), container memory and GC behavior, Kestrel listen-backlog sizing for reconnect bursts, and practical operational tuning for .NET 10 deployments. The candidate network trials used post-`1.0.0-rc.3` source builds (`2f6e641` for the matched Go/.NET trials and `6200fce` for the candidate soaks). Baseline soaks, listen-backlog trials, and 100-client warmup attribution runs used the archived PR #153 build (`0549daa`, whose Git tree matches merged `ee34c2a`), and the historical transport micro-probe used `6bcdf28`. The separate [LinearCache trials](#linearcache-wildcard-fan-out) measure the optimized source in process and over loopback gRPC.
 
 ## Key takeaways
 
@@ -139,6 +139,44 @@ Expect higher CPU and occasional tail latency during initial process startup whi
 - **Per-node publication ordering and progress.** Unlike pinned Go's cache-wide publication lock, `SnapshotCache` serializes snapshot publications and heartbeat refreshes per cache key and releases cache synchronization while waiting for channel capacity, so independent keys can publish while another key waits on a slow writer. Keys can still serialize briefly under the cache's shared selection lock, or wait when two keys concurrently trigger lazy Delta version-map preparation on the same unprepared `Snapshot` instance (and custom `IResourceSnapshot` or subscription implementations can introduce their own synchronization).
 - **Kestrel HTTP/2 defaults.** Kestrel's default `MaxStreamsPerConnection` is 100 streams per TCP connection (not a limit of 100 Envoys—each Envoy typically opens one or a few ADS/xDS streams on its own connection). See [gRPC and Kestrel transport validation](plan/GRPC-KESTREL-VALIDATION.md#defaults-and-configuration-differences) for the full comparison of grpc-go and Kestrel defaults (4 MiB receive limit, 32 KiB header limits, keepalive settings, and receive windows).
 
+## LinearCache wildcard fan-out
+
+Use `LinearCache` for one node-independent collection. When wildcard clients match the same cache revision in the same key order, the cache now selects changes once per publication for that group in each mode. It shares read-only version maps and builds a separate response envelope for each watch. Different revisions stay separate, and differing key orders and explicit Delta resends still require individual evaluation. The cache still serializes publications, so a blocked writer can delay the next update.
+
+The comparison used the same .NET 10 driver against `a4bde24` and the Core sources from `a7c439b` with ADS byte accounting enabled. Each stream watched the whole route collection. Each round changed one route and waited for every stream to receive its response, ACK it and register its next watch. The driver checked response counts, nonces and updated payloads and verified that closing the streams released all registrations.
+
+### In-process ADS
+
+| Mode | Routes | Streams | Round time before → after (ms) | Managed allocation before → after (MiB/round) |
+|---|---:|---:|---:|---:|
+| SotW | 100 | 100 | 1.10 → 0.19 | 1.049 → 0.189 |
+| Delta | 100 | 100 | 1.39 → 0.13 | 1.123 → 0.235 |
+| SotW | 1,000 | 100 | 12.98 → 0.35 | 7.741 → 0.222 |
+| Delta | 1,000 | 100 | 13.71 → 0.42 | 7.815 → 0.269 |
+| SotW | 1,000 | 500 | 155.41 → 0.75 | 38.716 → 0.947 |
+| Delta | 1,000 | 500 | 158.74 → 0.81 | 39.089 → 1.180 |
+
+To isolate cache selection and delivery, a separate test pre-registered 500 wildcard watches over 1,000 routes and timed only `UpdateResourceAsync` writing to unbounded channels. Median publishing-thread allocations fell from 19.11 to 0.41 MiB for SotW and from 19.14 to 0.45 MiB for Delta. The [fan-out tests](../tests/Envoy.ControlPlane.Tests/LinearCacheFanoutTests.cs) cover ordering, cancellation, mutation and envelope ownership.
+
+### Loopback gRPC
+
+A second driver used Kestrel and 100 .NET clients with one HTTP/2 connection per stream and 1,000 routes on one shared LinearCache. The mTLS trials used TLS 1.3 and an ephemeral test CA. Kestrel required a trusted client certificate and the driver checked the certificate identity on each connection. Measurements began after connection setup and initial synchronization.
+
+| Transport | Mode | Round time before → after (ms) | Managed allocation before → after (MiB/round) |
+|---|---|---:|---:|
+| Plaintext | SotW | 30.79 → 3.01 | 8.051 → 0.531 |
+| Plaintext | Delta | 34.95 → 3.19 | 8.182 → 0.636 |
+| mTLS | SotW | 34.44 → 4.56 | 8.103 → 0.580 |
+| mTLS | Delta | 35.44 → 4.50 | 8.236 → 0.691 |
+
+Both tables report the median of three trial medians, alternating which build ran first. Each trial used five warmup rounds followed by 21 measured rounds. The mTLS SotW trial medians ranged from 31.91–35.67 ms before to 2.20–4.79 ms after. Delta ranged from 35.13–37.28 ms before to 4.34–4.66 ms after. Allocation uses process-wide `GC.GetTotalAllocatedBytes(true)` deltas, including the driver. The client and server shared one process on four logical CPUs of an AMD Ryzen 7 8700G running Linux x64, with Release builds, SDK 10.0.400, runtime 10.0.15 and tiered compilation disabled. Timings include GC and scheduler delays on a shared host.
+
+### Request accounting cost
+
+The ADS byte check adds work even with no publication. A separate `SnapshotCache` test repeatedly replaced a pending ADS watch with the same prebuilt 100-name request. Median SotW processing rose from 1.29 to 2.05 µs per request and Delta from 2.41 to 3.27 µs. Allocations were unchanged to 0.1 byte per request. Each of three trials used two warmup and seven measured batches of 30,000 requests. The check measures the complete normalized protobuf on each accepted request so that callback changes count.
+
+These LinearCache measurements exercise one resource family with responsive .NET clients. They exclude WAN latency, actual Envoy processing, production authorization and slow consumers. Use the matched network trials above for the separate named EDS workload and measure deployment capacity with your own traffic.
+
 ## Scope and caveats
 
 Qualify every benchmark result by its tested scope:
@@ -146,8 +184,8 @@ Qualify every benchmark result by its tested scope:
 - **Single-machine loopback plaintext ADS.** The matched Go vs .NET trials ran on one Linux x64 host over loopback without TLS, mTLS, authentication middleware, or WAN latency. Three paired trials provide an observed range for this workload, not a deployment capacity guarantee or SLA.
 - **Shared EDS snapshot shape.** Both the matched trials and soak runs published one shared 100-resource EDS snapshot (one changed endpoint per round) sequentially to 1,000 distinct node keys with one stream each.
 - **Workloads not yet benchmarked at fleet scale:**
-  - **TLS and mTLS xDS fan-out** (note: the earlier transport-only micro-probe in [GRPC-KESTREL-VALIDATION.md](plan/GRPC-KESTREL-VALIDATION.md) at `6bcdf28` measured synthetic 1- and 16-stream payloads without xDS cache overhead and observed plaintext throughput ranging from 5.5% below to 14.5% above `grpc-go`, alongside 14.1–26.0% lower TLS 1.2 and 15.2–27.1% lower TLS 1.3 throughput).
+  - **TLS and mTLS xDS fan-out across independent node keys.** The 100-connection [loopback gRPC trials](#loopback-grpc) above used a single shared LinearCache. The earlier [transport-only micro-probe](plan/GRPC-KESTREL-VALIDATION.md) at `6bcdf28` measured synthetic 1- and 16-stream payloads without xDS cache overhead.
   - **Multi-family ADS** (LDS + RDS + CDS + EDS) with resource removals, partial subscriptions, and high churn across independent per-node snapshots.
   - **Slow-consumer backpressure** at fleet scale and **multi-hour continuous memory soaks**.
-- **Runtime and AOT boundaries.** All measurements used .NET 10 JIT (`net10.0`) on Kestrel. Trimming and Native AOT are not verified or supported for these packages.
+- **Runtime and AOT boundaries.** All .NET measurements used the .NET 10 JIT (`net10.0`). Network trials used Kestrel. Trimming and Native AOT are not verified or supported for these packages.
 - **Manual transport micro-probe.** The repository's `transport verify` and `transport benchmark` CLI commands ([GRPC-KESTREL-VALIDATION.md](plan/GRPC-KESTREL-VALIDATION.md)) measure raw Kestrel/gRPC framing independently of the xDS caches and engines; their GitHub workflow runs by manual dispatch only.
