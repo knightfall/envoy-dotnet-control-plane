@@ -11,16 +11,16 @@ A .NET 10 library for building an [Envoy](https://www.envoyproxy.io/) xDS manage
 
 ## Status and requirements
 
-All five packages target **.NET 10** (`net10.0`). The library implements a selected v3 root-library surface of Envoy's Go control plane (`envoyproxy/go-control-plane`). See the [compatibility report](docs/compatibility/root-1.0.md) for tested scope and limitations, the [1.0.0-rc.3 release notes](docs/releases/1.0.0-rc.3.md) for package changes, and [GitHub Releases](https://github.com/knightfall/envoy-dotnet-control-plane/releases) for published artifacts.
+All five packages target **.NET 10** (`net10.0`). The library implements a selected v3 root-library surface of Envoy's Go control plane (`envoyproxy/go-control-plane`). See the [compatibility report](docs/compatibility/root-1.0.md) for tested scope and limitations, the [1.0.0-rc.4 release notes](docs/releases/1.0.0-rc.4.md) for package changes, and [GitHub Releases](https://github.com/knightfall/envoy-dotnet-control-plane/releases) for published artifacts.
 
 The library provides xDS infrastructure, not a complete control plane application. Your application builds and publishes resources and owns configuration sources, persistence, rollout decisions, transport security, and authentication.
 
 ## Installation
 
-For an ASP.NET Core management server, add the hosting package to a .NET 10 project:
+For an ASP.NET Core management server, add the hosting package to a .NET 10 project. This command requires a feed containing the release candidate.
 
 ```sh
-dotnet add package Knightfall.Envoy.ControlPlane.AspNetCore --version 1.0.0-rc.3
+dotnet add package Knightfall.Envoy.ControlPlane.AspNetCore --version 1.0.0-rc.4
 ```
 
 The hosting package brings in Core and Protocol transitively. Reference `Knightfall.Envoy.ControlPlane` directly for transport-independent caches and protocol engines, and add `Knightfall.Envoy.ControlPlane.Validation` only when the application needs explicit semantic validation. See [Packages](#packages) and the [usage guide](docs/usage.md) for details.
@@ -96,7 +96,9 @@ Package IDs use the `Knightfall.Envoy.ControlPlane` prefix; assembly names retai
 
 ## Performance at a glance
 
-Matched Linux x64 comparison against pinned `envoyproxy/go-control-plane` (`67c5345`, Go 1.26.10) vs a post-`1.0.0-rc.3` .NET 10 source build (`2f6e641`, SDK 10.0.400, runtime 10.0.15, Server GC—not the published `1.0.0-rc.3` package). Workload: 1,000 loopback plaintext ADS streams, 100 named EDS resources, 1 changed endpoint every 250 ms, 4 logical CPUs for the server, 4 for the Go driver, listener backlog 4,096. Each cell reports the median of three interleaved trials and `[min–max]` range (984,000 validated ACKs across 12 trials):
+Release candidate `1.0.0-rc.4` includes the SotW and Delta fan-out optimizations measured below. The Linux x64 trials compared the .NET 10 source build at `2f6e641` (SDK 10.0.400, runtime 10.0.15, Server GC) with pinned `envoyproxy/go-control-plane` at `67c5345` (Go 1.26.10). The figures apply to those builds.
+
+Each trial used 1,000 plaintext loopback ADS streams, 100 named EDS resources and one endpoint change every 250 ms. The server and Go driver each had four logical CPUs, and the listen backlog was 4,096. Each cell reports the median of three interleaved trials and the `[min–max]` range. The 12 trials covered 984,000 validated ACKs.
 
 | Metric | Named Delta Go | Named Delta .NET | Named SotW Go | Named SotW .NET |
 |---|---|---|---|---|
@@ -125,7 +127,7 @@ Review these operational and protocol boundaries before deploying:
 - **Envoy 1.40.1 protocol behaviors:**
   - Default SotW CDS treats payload-free heartbeats as empty CDS state and removes clusters; use explicit caller-supplied Delta TTL envelopes if TTL refresh is required ([T23 report](docs/plan/T23-ROOT-ENVOY.md)).
   - Envoy 1.40.1 ACKs Delta EDS tombstones while retaining its last accepted assignment; publish a `ClusterLoadAssignment` with the same `ClusterName` and empty `Endpoints` to clear upstream endpoints.
-- **Intentional .NET adaptations and stream limits.** `SnapshotCache` isolates publications per cache key. Established Delta streams resend explicitly requested names per the Envoy spec. Dedicated RPCs reject mismatched type URLs with `InvalidArgument`. ADS defaults to 64 distinct type URLs per stream. Current source builds also limit the latest normalized requests to 4 MiB in aggregate. Delta limits subscription state to 16,384 entries and 1,048,576 UTF-16 code units. See [stream options](docs/public-api.md#options-and-extension-points).
+- **Intentional .NET adaptations and stream limits.** `SnapshotCache` isolates publications per cache key. Established Delta streams resend explicitly requested names per the Envoy spec. Dedicated RPCs reject mismatched type URLs with `InvalidArgument`. ADS defaults to 64 distinct type URLs per stream. Starting in `1.0.0-rc.4`, `MaxAdsRequestBytes` also limits the combined size of the latest normalized request for each type to 4 MiB per ADS stream by default. Delta limits subscription state to 16,384 entries and 1,048,576 UTF-16 code units. See [stream options](docs/public-api.md#options-and-extension-points).
 - **Catalog and runtime boundaries:** Targets `net10.0` (trimming and Native AOT are unproven). Broader contrib/legacy catalogs and the standalone xDS matcher remain deferred. Semantic validation is explicit and optional with declared rule coverage and exceptions ([T26 report](docs/plan/T26-VALIDATION-CONFORMANCE.md)).
 
 The [compatibility report](docs/compatibility/root-1.0.md) and [public API contracts](docs/public-api.md) are authoritative for the full surface and evidence.

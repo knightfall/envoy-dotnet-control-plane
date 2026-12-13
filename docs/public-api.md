@@ -1,6 +1,6 @@
 # Public API and lifetime contracts
 
-This is the root 1.0 API review for T25. The [compatibility report](compatibility/root-1.0.md) maps behavior to evidence; the package readmes contain detailed examples; [Performance and operational tuning](performance.md) records matched Go and .NET xDS fan-out behavior, container GC sizing and Kestrel backlog guidance. Candidate identities and release verification remain tracked in the [release checklist](releases/root-1.0.md).
+This guide tracks the root library contracts since the T25 API review. The [compatibility report](compatibility/root-1.0.md) maps behavior to evidence. The package READMEs contain detailed examples. [Performance and operational tuning](performance.md) records matched Go and .NET xDS fan-out behavior, container GC sizing and Kestrel backlog guidance. The [original release checklist](releases/root-1.0.md) records the first candidate’s identity and verification.
 
 ## Package boundaries and versions
 
@@ -8,7 +8,11 @@ Protocol owns generated messages, gRPC contracts and original PGV definitions. V
 
 Every maintained library targets `net10.0`; the SDK is pinned in `global.json`. Older .NET targets, trimming and Native AOT have no acceptance proof. Generated protobuf full names and wire fields remain upstream identities. The three documented C# generator corrections in [BINDINGS.md](../schemas/BINDINGS.md) change colliding CLR member names only. Do not load overlapping generated binding packages.
 
-The five packages use the `Knightfall.Envoy.ControlPlane` prefix: Core uses the root ID, with `.Protocol`, `.Validation.Annotations`, `.AspNetCore` and optional `.Validation` siblings. Prereleases are published on NuGet.org and GitHub Packages. Namespaces and assembly names retain their existing `Envoy.ControlPlane` identities. Clean consumers verify the package graph and retained assembly identities. The optional evaluator remains separate and its [T26 conformance](plan/T26-VALIDATION-CONFORMANCE.md) has explicit scope and exceptions. No stable 1.0 package has been published by this work. Before a final release, review source/schema updates against both the public C# API and wire/behavior contracts; record any breaking change in the release notes rather than assuming an upstream update is compatible.
+[1.0.0-rc.4](releases/1.0.0-rc.4.md) is a release candidate for all five packages. The [publication workflow](releases/PUBLISHING.md) targets NuGet.org and GitHub Packages. Stable 1.0 remains pending.
+
+Core uses the package ID `Knightfall.Envoy.ControlPlane`. The other four packages add `.Protocol`, `.Validation.Annotations`, `.AspNetCore` and `.Validation`. Namespaces and assembly names retain their existing `Envoy.ControlPlane` identities. Clean consumers verify the package graph and assembly identities. The [T26 report](plan/T26-VALIDATION-CONFORMANCE.md) defines the optional evaluator’s conformance scope and exceptions.
+
+Before a final release, review source and schema updates against both the public C# API and the wire and behavior contracts. Record breaking changes in the release notes.
 
 ## Retained data and publication
 

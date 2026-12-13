@@ -4,7 +4,9 @@
 
 The scope is the selected v3 root library, not every service or submodule in the source repository. The [parity matrix](../plan/PARITY-MATRIX.md) and [traceability catalog](../plan/TRACEABILITY.md) define the requirements. The earlier [SotW preview manifest](../preview/compatibility.json) is historical evidence for a smaller surface.
 
-Subsequent prereleases ([1.0.0-rc.2](../releases/1.0.0-rc.2.md), [1.0.0-rc.3](../releases/1.0.0-rc.3.md)) added stream limits, strict dedicated-RPC type enforcement, managed RE2 catalog regex matching, and per-node `SnapshotCache` publication isolation. Later work expanded live Envoy coverage through the [Testcontainers integration suite](../../tests/README.md#live-envoy-integration-tests) and recorded matched Go and .NET xDS fan-out benchmarks, GC tuning and Kestrel backlog guidance in [Performance and operational tuning](../performance.md). Historical `1.0.0-rc.1` T25 candidate evidence below is preserved unchanged.
+[1.0.0-rc.2](../releases/1.0.0-rc.2.md) introduced per-node `SnapshotCache` publication isolation. [1.0.0-rc.3](../releases/1.0.0-rc.3.md) added stream limits, strict dedicated-RPC type enforcement and managed RE2 catalog regex matching.
+
+[1.0.0-rc.4](../releases/1.0.0-rc.4.md) adds the `MaxAdsRequestBytes` limit, reduces SotW and Delta fan-out allocations and shares wildcard selections across matching `LinearCache` watches. The [live Envoy suite](../../tests/README.md#live-envoy-integration-tests) adds split-Delta replay of three pinned Go snapshots. [Performance and operational tuning](../performance.md) records the measured builds, GC tuning and Kestrel backlog guidance. The `1.0.0-rc.1` T25 evidence below remains unchanged.
 
 ## Source, generation and runtime axes
 
@@ -94,7 +96,7 @@ The image lock also pins architecture-specific SDK images. The live graph covers
 
 ## Necessary C# adaptations and retained source limits
 
-The current .NET streams bind dedicated RPCs to the service's type. The pinned Go handlers supply the implicit type when the request omits it and accept an explicit different type. .NET returns `InvalidArgument` for a mismatch before or after the request hook. ADS accepts custom type URLs within the configured per-stream limit.
+The current .NET streams bind dedicated RPCs to the service's type. The pinned Go handlers supply the implicit type when the request omits it and accept an explicit different type. .NET returns `InvalidArgument` for a mismatch before or after the request hook. ADS accepts custom type URLs within the [per-stream type and request byte limits](../public-api.md#options-and-extension-points).
 
 The current SnapshotCache releases unpublished node status after the last pending SotW or Delta watch ends. The pinned Go cache retains that idle status. In .NET, a publication that arrives after eviction installs the snapshot and the next watch creates a fresh status view. Ordered SotW also preserves exceptions in Core for both queue and drain sends. The gRPC adapter reports unexpected SotW failures with a fixed detail and logs the original cause.
 

@@ -1,6 +1,8 @@
 # Performance and operational tuning
 
-This guide records measured xDS fan-out performance against pinned `envoyproxy/go-control-plane` (`67c5345367582741334e34ffc66a561b0ce32946`), container memory and GC behavior, Kestrel listen-backlog sizing for reconnect bursts, and practical operational tuning for .NET 10 deployments. The candidate network trials used post-`1.0.0-rc.3` source builds (`2f6e641` for the matched Go/.NET trials and `6200fce` for the candidate soaks). Baseline soaks, listen-backlog trials, and 100-client warmup attribution runs used the archived PR #153 build (`0549daa`, whose Git tree matches merged `ee34c2a`), and the historical transport micro-probe used `6bcdf28`. The separate [LinearCache trials](#linearcache-wildcard-fan-out) measure the optimized source in process and over loopback gRPC.
+`1.0.0-rc.4` includes the SotW and Delta fan-out optimizations, `LinearCache` wildcard sharing and ADS request accounting discussed here. The measurements below belong to the original source builds. No benchmarks were rerun for this release candidate.
+
+The matched network trials compared .NET `2f6e641` with pinned `envoyproxy/go-control-plane` (`67c5345367582741334e34ffc66a561b0ce32946`). The candidate soaks used `6200fce`. Baseline soaks, listen-backlog trials and 100-client warmup runs used `0549daa` (the same Git tree as merged `ee34c2a`). The historical transport micro-probe used `6bcdf28`. The [LinearCache trials](#linearcache-wildcard-fan-out) compared `a4bde24` with Core sources from `a7c439b`, and the [24-hour mixed test](#24-hour-mixed-net-tolerance-test) used `3765faf`.
 
 ## Key takeaways
 
@@ -44,7 +46,7 @@ Measured rounds exceeding the 250 ms publication cadence:
 
 To test sustained memory behavior across repeated fleet reconnects, single-run soaks published one shared 100-resource EDS snapshot sequentially to 1,000 distinct node keys (one stream each) at 250 ms intervals, reconnecting all clients every 120 rounds, followed by connected/disconnected GC checkpoints, node churn, and independent snapshots. Uncapped soaks ran for 960 rounds (~4 minutes); 512 MiB cgroup-capped soaks ran for 360 rounds (~91 seconds). Unlike the matched trials above, soak CPU counts server process ticks only during each active publish-and-ACK window (excluding cadence gaps). Baselines are the archived same-host runs (`0549daa`, identical Git tree to merged PR #153 `ee34c2a`), not interleaved with the candidate (`6200fce`).
 
-Prior to PR #154 (`ee34c2a`), clients that reconnected with `DeltaDiscoveryRequest.InitialResourceVersions` (`initial_resource_versions`) in a different key enumeration order from the snapshot's canonical order fell off the shared Delta version-map fast path and copied per-stream version state on every subsequent update. Commit `6200fce` (followed by `2f6e641` on PR #154, built from source after `1.0.0-rc.3` and not included in the published `1.0.0-rc.3` packages) preserves shared canonical version maps across shuffled `initial_resource_versions` reconnects while keeping client removal wire order, shares matching exact subscription name lists, and indexes full SotW payload bytes.
+At `ee34c2a`, a named Delta client could reconnect with the correct `initial_resource_versions` in a different key order and force the server to copy version state on every subsequent update. The fix in PR #154 (`6200fce`, followed by `2f6e641`) ships in `1.0.0-rc.4`. Matching reconnects reuse the snapshot’s canonical version map while preserving the client’s removal order. The same change shares matching exact subscription name lists and indexes serialized payloads for full SotW responses.
 
 ### Uncapped four-minute soak
 
