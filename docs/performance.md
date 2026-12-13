@@ -177,15 +177,45 @@ The ADS byte check adds work even with no publication. A separate `SnapshotCache
 
 These LinearCache measurements exercise one resource family with responsive .NET clients. They exclude WAN latency, actual Envoy processing, production authorization and slow consumers. Use the matched network trials above for the separate named EDS workload and measure deployment capacity with your own traffic.
 
+## 24-hour mixed .NET tolerance test
+
+The [PR #158](https://github.com/knightfall/envoy-dotnet-control-plane/pull/158) build at [`3765faf`](https://github.com/knightfall/envoy-dotnet-control-plane/commit/3765faf382e1926e9eecb9ed59eb4892c46c0b92) completed **99,360 rounds in 86,400.010 seconds** from 12 to 13 December 2026 UTC. All 1,440 minute samples showed 128 active streams and 224 watches. There were **zero unexpected application errors**. Shutdown retired all 96 node keys and left zero streams and watches.
+
+Kestrel and the synthetic .NET 10.0.15 clients shared one process on a Linux x64 host. Each client used its own HTTP/2 connection with TLS 1.3 and mutual authentication. The service had a two-core CPU quota and a 1 GiB memory limit with swap enabled. The runtime saw four processors and used Server GC with `DOTNET_GCConserveMemory=5`.
+
+- **Named subscriptions.** 64 Delta and 32 SotW clients watched 100 endpoint assignments and 12 route configurations on distinct SnapshotCache node keys. Each round changed one assignment, or ten every 60th round. One route changed every 15 rounds.
+- **Wildcard subscriptions.** 16 Delta and 16 SotW clients shared a LinearCache of 1,000 routes. Every round edited one route. The driver also removed and restored a second route 1,655 times.
+- **Pacing and recovery.** Each five-minute block ran at 1 Hz for 285 seconds and 4 Hz for 15 seconds. Every 120 rounds the driver reconnected eight clients, increasing to 32 every tenth wave. Those 828 planned waves account for all 8,592 reconnects, including 4,296 deliberate cancellations. Delta clients resumed with reversed version maps missing one item per type. Separate ADS byte-limit probes received 662 expected `ResourceExhausted` responses.
+
+### Round latency and deadlines
+
+The timer ran from publication through response validation, ACK writes and registration of the next watches. Completed rounds accounted for 4,981,248 SotW and 8,372,736 Delta update ACKs, calculated from the validated subscription mix. Initial synchronization and reconnects are counted separately. Four rotating clients waited 150 ms before reading every 30th round. These planned delays explain much of the all-round p99.
+
+| Activity | Rounds | p50 ms | p95 ms | p99 ms | Max ms | Late rounds |
+|---|---:|---:|---:|---:|---:|---:|
+| Ordinary steady traffic | 79,344 | 15.91 | 29.60 | 50.35 | 204.60 | 2 |
+| Ordinary burst traffic | 16,704 | 13.50 | 27.75 | 49.32 | 165.97 | 1 |
+| Delayed readers only | 2,318 | 161.99 | 172.40 | 192.26 | 232.32 | 0 |
+| Delayed readers with reconnects or probes | 994 | 162.10 | 172.45 | 189.09 | 234.54 | 31 |
+| **All rounds** | **99,360** | **15.82** | **42.15** | **163.86** | **234.54** | **34** |
+
+Percentiles use nearest rank. A round was late if it finished after the next scheduled start, including any reconnects or probes performed after the ACK timer stopped. Of the 34 late rounds (0.034%), 31 included limit probes and one burst round started late after an overrun. Two ordinary rounds (98,824 and 98,825) missed their deadlines by 1,219 and 280 ms. Most of the delay occurred outside the measured ACK phase. The cause remains unresolved. Round 98,826 finished on schedule.
+
+### Memory and measurement limits
+
+Hourly median managed memory ranged from 97.2 to 111.7 MiB. The median handle count was 501 in every hour. GC pauses totaled 128.4 seconds (0.149% of sampled time). Peak process RSS was 468.8 MiB. The test cgroup recorded up to 278.8 MiB of swap usage and failed swap allocations, with no observed out-of-memory events. This shared-host run cannot establish production tail latency. The cumulative managed allocation counter decreased at minute 10, so allocation totals for this run are excluded.
+
+The separate evidence archive contains the driver, build identities, per-round data, minute samples, events, measurement notes and checksums. Its SHA-256 is `7385bc7036018f5db3f8ddeca43318fadfeb023eb2d75699569583a84f7e28c7`.
+
 ## Scope and caveats
 
 Qualify every benchmark result by its tested scope:
 
 - **Single-machine loopback plaintext ADS.** The matched Go vs .NET trials ran on one Linux x64 host over loopback without TLS, mTLS, authentication middleware, or WAN latency. Three paired trials provide an observed range for this workload, not a deployment capacity guarantee or SLA.
-- **Shared EDS snapshot shape.** Both the matched trials and soak runs published one shared 100-resource EDS snapshot (one changed endpoint per round) sequentially to 1,000 distinct node keys with one stream each.
+- **Shared EDS snapshot shape.** The matched trials and short soaks published one shared 100-resource EDS snapshot (one changed endpoint per round) sequentially to 1,000 distinct node keys with one stream each.
 - **Workloads not yet benchmarked at fleet scale:**
-  - **TLS and mTLS xDS fan-out across independent node keys.** The 100-connection [loopback gRPC trials](#loopback-grpc) above used a single shared LinearCache. The earlier [transport-only micro-probe](plan/GRPC-KESTREL-VALIDATION.md) at `6bcdf28` measured synthetic 1- and 16-stream payloads without xDS cache overhead.
+  - **TLS and mTLS at 1,000 independent node keys.** The [24-hour mixed test](#24-hour-mixed-net-tolerance-test) used 96 distinct snapshot keys and 32 wildcard clients. The 100-connection [loopback gRPC trials](#loopback-grpc) used a single shared LinearCache.
   - **Multi-family ADS** (LDS + RDS + CDS + EDS) with resource removals, partial subscriptions, and high churn across independent per-node snapshots.
-  - **Slow-consumer backpressure** at fleet scale and **multi-hour continuous memory soaks**.
+  - **Sustained slow-consumer backpressure** and multi-hour runs with 1,000 independent clients. The mixed test used brief, rotating reader delays.
 - **Runtime and AOT boundaries.** All .NET measurements used the .NET 10 JIT (`net10.0`). Network trials used Kestrel. Trimming and Native AOT are not verified or supported for these packages.
 - **Manual transport micro-probe.** The repository's `transport verify` and `transport benchmark` CLI commands ([GRPC-KESTREL-VALIDATION.md](plan/GRPC-KESTREL-VALIDATION.md)) measure raw Kestrel/gRPC framing independently of the xDS caches and engines; their GitHub workflow runs by manual dispatch only.
