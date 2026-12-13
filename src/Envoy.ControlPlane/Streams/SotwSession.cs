@@ -11,6 +11,7 @@ internal sealed partial class SotwSession(IConfigWatcher cache, ISotwCallbacks? 
     long streamId, CancellationToken shutdown)
 {
     private readonly Dictionary<string, TypeWatch> watches = new(StringComparer.Ordinal);
+    private AdsRequestBudget requestBudget = new(options.MaxAdsRequestBytes);
     private Envoy.Config.Core.V3.Node node = new();
     private IAsyncEnumerator<DiscoveryRequest>? input;
     private Task<bool>? receive;
@@ -201,14 +202,22 @@ internal sealed partial class SotwSession(IConfigWatcher cache, ISotwCallbacks? 
         {
             requestType = request.TypeUrl;
         }
+        watches.TryGetValue(requestType, out var previous);
+        if (previous is { Nonce.Length: > 0 } && request.ResponseNonce != previous.Nonce)
+        {
+            return;
+        }
+        long requestBytes = 0;
+        // Ordered ADS retains the original dispatch key even if a hook rewrites the URL.
+        if (typeUrl.Length == 0 && !requestBudget.TryReplace(previous?.RequestBytes ?? 0, request,
+            out requestBytes, requestType == request.TypeUrl ? null : requestType))
+        {
+            throw new SotwProtocolException(SotwProtocolError.ResourceExhausted, "ADS request byte limit exceeded");
+        }
         SotwSubscription subscription;
         TypeWatch? reusable = null;
-        if (watches.TryGetValue(requestType, out var previous))
+        if (previous is not null)
         {
-            if (previous.Nonce.Length > 0 && request.ResponseNonce != previous.Nonce)
-            {
-                return;
-            }
             if (cache is SnapshotCache or LinearCache && previous.Responses is not null)
             {
                 reusable = previous;
@@ -233,12 +242,15 @@ internal sealed partial class SotwSession(IConfigWatcher cache, ISotwCallbacks? 
             reusable.Pending = null;
         }
         var writer = (orderedResponses ?? individual!).Writer;
-        var registration = (cache is SnapshotCache snapshot
-            ? snapshot.CreateWatch(request, subscription, writer, streamWriter: true)
-            : cache.CreateWatch(request, subscription, writer))
-            ?? throw new SotwProtocolException(SotwProtocolError.Unavailable, "missing resource watch");
+        var registration = cache switch
+        {
+            SnapshotCache snapshot => snapshot.CreateWatch(request, subscription, writer, streamWriter: true),
+            LinearCache linear => linear.CreateWatch(request, subscription, writer, streamWriter: true),
+            _ => cache.CreateWatch(request, subscription, writer),
+        } ?? throw new SotwProtocolException(SotwProtocolError.Unavailable, "missing resource watch");
         var current = reusable ?? new TypeWatch(registration, subscription, individual);
         current.Registration = registration;
+        current.RequestBytes = requestBytes;
         current.Nonce = "";
         watches[requestType] = current;
         if (individual is not null)
@@ -269,9 +281,12 @@ internal sealed partial class SotwSession(IConfigWatcher cache, ISotwCallbacks? 
             return;
         }
         // Custom caches may share their envelopes across streams.
-        var outgoing = cache is SnapshotCache && response is RawSotwResponse raw
-            ? raw.BuildFreshResponse()
-            : response.GetDiscoveryResponse()?.Clone() ?? throw new InvalidOperationException("Missing discovery response");
+        var outgoing = response switch
+        {
+            RawSotwResponse raw when cache is SnapshotCache => raw.BuildFreshResponse(),
+            LinearSotwResponse linear when cache is LinearCache => linear.GetDiscoveryResponse(),
+            _ => response.GetDiscoveryResponse()?.Clone() ?? throw new InvalidOperationException("Missing discovery response"),
+        };
         outgoing.Nonce = (++nonce).ToString(CultureInfo.InvariantCulture);
         current.Subscription.SetReturnedResourcesFromResponse(response, cache is SnapshotCache && response is RawSotwResponse);
         current.Nonce = outgoing.Nonce;
@@ -353,6 +368,7 @@ internal sealed partial class SotwSession(IConfigWatcher cache, ISotwCallbacks? 
         internal Channel<ISotwResponse>? Responses { get; } = responses;
         internal Task<bool>? Pending { get; set; }
         internal string Nonce { get; set; } = "";
+        internal long RequestBytes { get; set; }
 
         internal async ValueTask CloseAsync(bool preserveChannel = false)
         {

@@ -144,6 +144,12 @@ public sealed class SotwSubscription : ISubscription
     internal void SetReturnedResourcesFromResponse(ISotwResponse response, bool namesValidated)
     {
         var versions = response.ReturnedResources;
+        if (versions is LinearResourceVersions)
+        {
+            returnedResources = versions;
+            ReturnedNamesValidated = false;
+            return;
+        }
         if (versions is SnapshotResourceVersions owned)
         {
             returnedResources = owned;

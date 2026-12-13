@@ -107,7 +107,9 @@ Matched Linux x64 comparison against pinned `envoyproxy/go-control-plane` (`67c5
 
 - **Lower latency and CPU, higher RSS:** On Named Delta, .NET achieved 2.8x lower batch p99 and 39% lower server CPU than Go, while using ~2x Go's process RSS. Prefer **Delta xDS** for large or frequently changing resource sets.
 - **512 MiB container sizing:** Keep **Server GC** (and test `DOTNET_GCConserveMemory=5`, which held peak cgroup memory at 354–368 MiB with 0.17%–0.57% GC pause time). Avoid Workstation GC for high-fan-out SotW (8.13% wall time paused).
-- **Tested scope:** Single-machine loopback plaintext ADS with a shared EDS snapshot; mTLS xDS fan-out, multi-family ADS churn, and multi-hour soaks are not yet benchmarked.
+- **Tested scope:** These figures cover single-machine plaintext loopback ADS with a shared EDS snapshot. Measure mTLS, multi-family churn, slow consumers and extended soaks before sizing a deployment.
+
+For node-independent collections, see the [LinearCache wildcard benchmarks](docs/performance.md#linearcache-wildcard-fan-out). They cover in-process delivery and ACKs, plus 100 loopback gRPC connections with plaintext and mTLS.
 
 See **[Performance and operational tuning](docs/performance.md)** for full tables, soak metrics, GC pause comparisons, Kestrel backlog diagnostics, and caveats.
 
@@ -123,7 +125,7 @@ Review these operational and protocol boundaries before deploying:
 - **Envoy 1.40.1 protocol behaviors:**
   - Default SotW CDS treats payload-free heartbeats as empty CDS state and removes clusters; use explicit caller-supplied Delta TTL envelopes if TTL refresh is required ([T23 report](docs/plan/T23-ROOT-ENVOY.md)).
   - Envoy 1.40.1 ACKs Delta EDS tombstones while retaining its last accepted assignment; publish a `ClusterLoadAssignment` with the same `ClusterName` and empty `Endpoints` to clear upstream endpoints.
-- **Intentional .NET adaptations and stream limits:** `SnapshotCache` isolates publications per cache key rather than cache-wide; established Delta streams resend explicitly requested names per the Envoy spec; dedicated RPCs reject mismatched type URLs with `InvalidArgument`; ADS defaults to 64 distinct type URLs per stream and Delta defaults to 16,384 subscription entries / 1,048,576 UTF-16 code units.
+- **Intentional .NET adaptations and stream limits.** `SnapshotCache` isolates publications per cache key. Established Delta streams resend explicitly requested names per the Envoy spec. Dedicated RPCs reject mismatched type URLs with `InvalidArgument`. ADS defaults to 64 distinct type URLs per stream. Current source builds also limit the latest normalized requests to 4 MiB in aggregate. Delta limits subscription state to 16,384 entries and 1,048,576 UTF-16 code units. See [stream options](docs/public-api.md#options-and-extension-points).
 - **Catalog and runtime boundaries:** Targets `net10.0` (trimming and Native AOT are unproven). Broader contrib/legacy catalogs and the standalone xDS matcher remain deferred. Semantic validation is explicit and optional with declared rule coverage and exceptions ([T26 report](docs/plan/T26-VALIDATION-CONFORMANCE.md)).
 
 The [compatibility report](docs/compatibility/root-1.0.md) and [public API contracts](docs/public-api.md) are authoritative for the full surface and evidence.

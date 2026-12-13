@@ -293,6 +293,38 @@ public sealed class DeltaEndpointTests
     }
 
     [Fact]
+    public async Task DeltaAdsRequestBytes_IncludeCarriedNodeAndCallbackChangesOnReplacement()
+    {
+        var first = Request("example/α", additions: ["one"]);
+        var second = Request("example/β", nonce: "😀");
+        var options = new DeltaOptions { MaxAdsRequestBytes = first.CalculateSize() + second.CalculateSize() };
+        await using var host = await StartAsync(configure: (_, callbacks) =>
+            callbacks.DeltaRequestHandler = (request, _) =>
+            {
+                if (request.Node is null)
+                {
+                    request.ResponseNonce += "x";
+                }
+                return ValueTask.CompletedTask;
+            }, deltaOptions: options);
+        var token = TestContext.Current.CancellationToken;
+        using var call = Open(host.Channel, "", token);
+        foreach (var request in new[] { first, second, Request(first.TypeUrl), first })
+        {
+            await call.RequestStream.WriteAsync(request, token);
+            var registered = await Wait(host.Cache.DeltaCreated.Reader.ReadAsync(token).AsTask());
+            Assert.Equal(request, registered);
+        }
+
+        second.Node = null;
+        await call.RequestStream.WriteAsync(second, token);
+        var failure = await Assert.ThrowsAsync<RpcException>(() => Wait(call.ResponseStream.MoveNext(token)));
+        Assert.Equal(StatusCode.ResourceExhausted, failure.StatusCode);
+        Assert.False(host.Cache.DeltaCreated.Reader.TryRead(out _));
+        Assert.Empty(host.Cache.Inner.GetStatusKeys());
+    }
+
+    [Fact]
     public async Task DeltaAdsTypeLimit_AcceptsCustomTypesAndExistingSubscriptions()
     {
         await using var host = await StartAsync(deltaOptions: new DeltaOptions { MaxAdsResourceTypes = 2 });

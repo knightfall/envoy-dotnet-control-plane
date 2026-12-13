@@ -76,6 +76,65 @@ public sealed class DiscoveryEndpointTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    public async Task AdsRequestBytes_ChargeOnlyTheLatestRequestPerTypeBeforeCacheDispatch(bool ordered)
+    {
+        var first = Request("example/α", names: ["one", "two"]);
+        var second = Request("example/β", names: ["😀"]);
+        var options = new SotwOptions
+        {
+            OrderedAds = ordered,
+            MaxAdsRequestBytes = first.CalculateSize() + second.CalculateSize(),
+        };
+        await using var host = await StartAsync(options);
+        var token = TestContext.Current.CancellationToken;
+        using var call = Open(host.Channel, "", token);
+        foreach (var request in new[] { first, second, Request(first.TypeUrl), first })
+        {
+            await call.RequestStream.WriteAsync(request, token);
+            var registered = await Wait(host.Cache.Created.Reader.ReadAsync(token).AsTask());
+            Assert.Equal(request, registered);
+        }
+
+        second.ResourceNames[0] += "x";
+        await call.RequestStream.WriteAsync(second, token);
+        var failure = await Assert.ThrowsAsync<RpcException>(() => Wait(call.ResponseStream.MoveNext(token)));
+        Assert.Equal(StatusCode.ResourceExhausted, failure.StatusCode);
+        Assert.False(host.Cache.Created.Reader.TryRead(out _));
+        Assert.Empty(host.Cache.Inner.GetStatusKeys());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AdsRequestBytes_IncludeOrderedDispatchKeyWhenCallbackRewritesType(bool ordered)
+    {
+        var options = new SotwOptions { OrderedAds = ordered, MaxAdsRequestBytes = Request("short").CalculateSize() };
+        await using var host = await StartAsync(options, configure: (_, callbacks) => callbacks.RequestHandler = (request, _) =>
+        {
+            request.TypeUrl = "short";
+            return ValueTask.CompletedTask;
+        });
+        var token = TestContext.Current.CancellationToken;
+        using var call = Open(host.Channel, "", token);
+        await call.RequestStream.WriteAsync(Request("example/longer-type"), token);
+        if (ordered)
+        {
+            var failure = await Assert.ThrowsAsync<RpcException>(() => Wait(call.ResponseStream.MoveNext(token)));
+            Assert.Equal(StatusCode.ResourceExhausted, failure.StatusCode);
+            Assert.False(host.Cache.Created.Reader.TryRead(out _));
+        }
+        else
+        {
+            var registered = await Wait(host.Cache.Created.Reader.ReadAsync(token).AsTask());
+            Assert.Equal("short", registered.TypeUrl);
+            await call.RequestStream.CompleteAsync();
+            Assert.False(await Wait(call.ResponseStream.MoveNext(token)));
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     public async Task AdsTypeLimit_AcceptsCustomTypesAndExistingSubscriptions(bool ordered)
     {
         await using var host = await StartAsync(new SotwOptions { OrderedAds = ordered, MaxAdsResourceTypes = 2 });

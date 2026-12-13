@@ -245,7 +245,10 @@ Before running a control plane against a fleet of Envoy proxies, review the meas
   - `SnapshotCache` coordinates publications and heartbeats per cache key rather than cache-wide, so a slow node does not stall unrelated keys.
   - Established Delta streams resend explicitly requested resource names even when versions match (following the Envoy subscription contract; plain ACKs still wait for changes and initial reconnect requests still suppress unchanged versions).
   - Dedicated RPCs reject mismatched type URLs with `InvalidArgument` (before and after request callbacks).
-  - ADS streams default to 64 distinct type URLs (`MaxAdsResourceTypes`), and Delta streams default to 16,384 retained subscription entries (`MaxSubscriptionEntries`) and 1,048,576 UTF-16 code units (`MaxSubscriptionCharacters`). Exceeding a limit ends the stream with `ResourceExhausted`.
+  - ADS streams default to 64 distinct type URLs (`MaxAdsResourceTypes`). Current source builds also default to 4 MiB across the latest requests for all types (`MaxAdsRequestBytes`). Configure both on `SotwOptions` and `DeltaOptions`. The byte limit counts the normalized protobuf request for each type, including inherited node data, names and versions. A replacement takes the place of the previous request for that type.
+  - Delta streams also default to 16,384 retained subscription entries (`MaxSubscriptionEntries`) and 1,048,576 UTF-16 code units (`MaxSubscriptionCharacters`). Exceeding a limit ends the stream with `ResourceExhausted`.
+
+Before deployment, verify TLS or mTLS and bind the authenticated identity to the permitted node, types and resource names. Test denial for an unrelated node and for unauthorized secret discovery (SDS) over ADS, dedicated streams and Fetch, including the optional HTTP gateway. Recheck permissions on each request, including node changes and wildcard subscriptions. See [security and authorization](../src/Envoy.ControlPlane.AspNetCore/README.md#security-and-authorization).
 
 ## Migrate an existing application
 

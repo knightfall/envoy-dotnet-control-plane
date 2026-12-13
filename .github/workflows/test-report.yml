@@ -22,7 +22,7 @@ jobs:
     steps:
       - name: Report offline fixture tests
         if: '!cancelled()'
-        uses: dorny/test-reporter@main
+        uses: dorny/test-reporter@79b4b4400dc2354b89e9dd811ef9caa9bdd4f665
         with:
           artifact: /upstream-tests-(.*)/
           name: Offline tests ($1)
@@ -34,7 +34,7 @@ jobs:
           fail-on-empty: true
       - name: Report repository and package-consumer tests
         if: '!cancelled()'
-        uses: dorny/test-reporter@main
+        uses: dorny/test-reporter@79b4b4400dc2354b89e9dd811ef9caa9bdd4f665
         with:
           artifact: /repository-tests-(.*)/
           name: Repository and consumer tests ($1)

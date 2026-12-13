@@ -173,6 +173,9 @@ public sealed partial class LinearCache : IConfigWatcher, IConfigFetcher
                 lock (gate)
                 {
                     version++;
+                    wildcardState = null;
+                    initialSotw = null;
+                    initialDelta = null;
                     var modified = new HashSet<string>(StringComparer.Ordinal);
                     update(modified);
                     SelectDeliveries(modified, cancellationToken, deliveries);

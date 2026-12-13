@@ -13,6 +13,7 @@ internal sealed class DeltaSession(IConfigWatcher cache, IDeltaCallbacks? callba
     long streamId, CancellationToken shutdown)
 {
     private readonly Dictionary<string, TypeWatch> watches = new(StringComparer.Ordinal);
+    private AdsRequestBudget requestBudget = new(options.MaxAdsRequestBytes);
     private readonly Channel<IDeltaResponse> responses = Channel.CreateBounded<IDeltaResponse>(new BoundedChannelOptions(2 * (int)ResponseType.Unknown)
     {
         SingleReader = true,
@@ -125,8 +126,14 @@ internal sealed class DeltaSession(IConfigWatcher cache, IDeltaCallbacks? callba
             request.TypeUrl = typeUrl;
         }
         string requestType = request.TypeUrl;
+        watches.TryGetValue(requestType, out var current);
+        long requestBytes = 0;
+        if (typeUrl.Length == 0 && !requestBudget.TryReplace(current?.RequestBytes ?? 0, request, out requestBytes))
+        {
+            throw new DeltaProtocolException(DeltaProtocolError.ResourceExhausted, "ADS request byte limit exceeded");
+        }
         var versionBudget = MeasureVersions(request.InitialResourceVersions);
-        if (!watches.TryGetValue(requestType, out var current))
+        if (current is null)
         {
             if (watches.Count >= options.MaxAdsResourceTypes)
             {
@@ -152,10 +159,13 @@ internal sealed class DeltaSession(IConfigWatcher cache, IDeltaCallbacks? callba
             current.LaterRequestVersions = versionBudget;
         }
         ValidateSubscriptionBudget();
-        current.Registration = (cache is SnapshotCache snapshot
-            ? snapshot.CreateDeltaWatch(request, current.Subscription, responses.Writer, streamWriter: true)
-            : cache.CreateDeltaWatch(request, current.Subscription, responses.Writer))
-            ?? throw new DeltaProtocolException(DeltaProtocolError.Unavailable, "missing resource watch");
+        current.RequestBytes = requestBytes;
+        current.Registration = cache switch
+        {
+            SnapshotCache snapshot => snapshot.CreateDeltaWatch(request, current.Subscription, responses.Writer, streamWriter: true),
+            LinearCache linear => linear.CreateDeltaWatch(request, current.Subscription, responses.Writer, streamWriter: true),
+            _ => cache.CreateDeltaWatch(request, current.Subscription, responses.Writer),
+        } ?? throw new DeltaProtocolException(DeltaProtocolError.Unavailable, "missing resource watch");
     }
 
     private static VersionBudget MeasureVersions(IReadOnlyDictionary<string, string> versions)
@@ -213,10 +223,13 @@ internal sealed class DeltaSession(IConfigWatcher cache, IDeltaCallbacks? callba
         {
             throw new InvalidOperationException("No current watch for " + request.TypeUrl);
         }
-        // Only the built-in cache guarantees that a raw response is private to this delivery.
-        var outgoing = cache is SnapshotCache && response is RawDeltaResponse raw
-            ? raw.BuildFreshResponse()
-            : response.GetDeltaDiscoveryResponse()?.Clone() ?? throw new InvalidOperationException("Missing Delta response");
+        // Only the built-in caches guarantee an envelope private to this delivery.
+        var outgoing = response switch
+        {
+            RawDeltaResponse raw when cache is SnapshotCache => raw.BuildFreshResponse(),
+            LinearDeltaResponse linear when cache is LinearCache => linear.GetDeltaDiscoveryResponse(),
+            _ => response.GetDeltaDiscoveryResponse()?.Clone() ?? throw new InvalidOperationException("Missing Delta response"),
+        };
         outgoing.Nonce = (++nonce).ToString(CultureInfo.InvariantCulture);
         if (callbacks is not null)
         {
@@ -301,6 +314,7 @@ internal sealed class DeltaSession(IConfigWatcher cache, IDeltaCallbacks? callba
         internal IDisposable? Registration { get; set; }
         internal VersionBudget InitialVersions { get; set; }
         internal VersionBudget LaterRequestVersions { get; set; }
+        internal long RequestBytes { get; set; }
 
         internal async ValueTask CloseAsync()
         {

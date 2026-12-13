@@ -26,6 +26,7 @@ public sealed class SotwServer
         this.callbacks = callbacks;
         this.options = options ?? new SotwOptions();
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(this.options.MaxAdsResourceTypes, nameof(SotwOptions.MaxAdsResourceTypes));
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(this.options.MaxAdsRequestBytes, nameof(SotwOptions.MaxAdsRequestBytes));
         this.shutdown = shutdown;
     }
 

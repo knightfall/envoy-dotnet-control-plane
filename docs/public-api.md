@@ -28,7 +28,7 @@ SnapshotCache serializes snapshot publication and heartbeat delivery for each ca
 
 `ClearSnapshot` is local cleanup for a key whose streams and watches have closed. It sends no deletion responses and leaves any configuration Envoy has accepted in place. A new request or reconnect can register a new watch. Use `SetSnapshotAsync` to publish updates, rollbacks or withdrawals to connected proxies. In-flight and queued operations for a cleared key keep their place and can still deliver or install a snapshot. Publication state is released when the last operation for that key settles. See [live updates, rollbacks and clearing](usage.md#live-updates-rollbacks-and-clearing) and [memory footprint and node lifecycle](performance.md#memory-footprint-and-node-lifecycle).
 
-LinearCache serializes publication across its single resource index. Both caches invoke caller-provided channel writers outside cache synchronization. Lazy responses may fail when materialized after a successful watch delivery. `TimeSpan` carries 100 ns precision.
+LinearCache serializes publication across its single resource index. Matching wildcard watches can share read-only version metadata. Each delivery retains its originating request and owns its mutable protobuf envelope. Both caches invoke caller-provided channel writers outside cache synchronization. Lazy responses may fail when materialized after a successful watch delivery. `TimeSpan` carries 100 ns precision.
 
 ## Channels, cancellation and disposal
 
@@ -47,6 +47,7 @@ Core streams own their input enumeration and watch registrations. Inputs, writer
 | `SnapshotCache(ads: ...)` | False. Opt-in source readiness checks require requested exact names to cover retained resources. Readiness and stream ordering are independent. |
 | `SotwOptions.OrderedAds` | False. Only SotW ADS uses the shared bounded ordered FIFO when enabled. It does not create an atomic application transaction. |
 | SotW/Delta `MaxAdsResourceTypes` | 64 distinct type URLs per ADS stream. Set a positive limit for your catalog. Existing subscriptions can continue at the limit. |
+| SotW/Delta `MaxAdsRequestBytes` | 4 MiB (4,194,304 bytes) across the latest normalized protobuf request for each type on one ADS stream. Includes inherited node data, names, version maps, nonces and unknown fields. Ordered SotW adds the original dispatch key’s UTF-8 length if a hook rewrites the type. The value must be positive. |
 | Delta `MaxSubscriptionEntries`, `MaxSubscriptionCharacters` | 16,384 entries and 1,048,576 UTF-16 code units for retained explicit names, prefixes, pending wildcard resets, and client-supplied version map keys and values across a dedicated or ADS Delta stream. Both limits apply after callback changes and before cache dispatch. |
 | SotW/Delta `DisableLegacyWildcard` | False. Initial empty subscriptions use the source legacy wildcard behavior by default. |
 | SotW/Delta `LegacyWildcardDisabledTypes` | Empty ordinal type-URL set. Explicit wildcard subscriptions remain supported. Keep supplied option collections stable while servers use them. |
@@ -56,6 +57,8 @@ Core streams own their input enumeration and watch registrations. Inputs, writer
 | `ISotwCallbacks`, `IDeltaCallbacks`, `IFetchCallbacks` | Optional asynchronous in-path hooks. Request hooks can mutate/reject, response hooks can change envelopes, close releases per-stream application state. No generic policy pipeline. |
 | Protobuf `TypeRegistry` | Explicit descriptors for custom/opaque `Any` payloads in JSON/reference helpers. Hosting registry replacement must preserve required roots/wrappers. |
 | `AddEnvoyControlPlane`, endpoint groups, `ILogger` | Ordinary singleton DI, gRPC/Kestrel, endpoint authorization and host logging. Application registration is retained. Supplied instances remain application-owned under normal DI rules. |
+
+The ADS byte check runs after request hooks and normalization, before subscription changes and cache dispatch. SotW ignores stale nonces without replacing the existing charge. A successful replacement releases the previous charge for its type. Charges persist across response sends until replacement or stream close. Dedicated streams and Fetch are outside this budget. Protobuf size provides a consistent measure of request data. Managed heap usage also includes decoded objects, application state, response queues and in-flight messages. Configure transport limits and concurrent stream limits independently.
 
 ## Source-specific protocol and errors
 
