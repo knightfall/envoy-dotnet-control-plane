@@ -9,6 +9,12 @@ A .NET 10 library for building an [Envoy](https://www.envoyproxy.io/) xDS manage
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/knightfall/envoy-dotnet-control-plane/badge)](https://scorecard.dev/viewer/?uri=github.com/knightfall/envoy-dotnet-control-plane)
 [![License](https://img.shields.io/github/license/knightfall/envoy-dotnet-control-plane)](LICENSE)
 
+## Why this project exists
+
+If your ASP.NET Core service already decides which backend serves each tenant, it can also publish those decisions to Envoy. When a tenant moves to a new backend, your C# code can read the updated mapping, build a new route configuration and publish it over xDS. You can keep that logic in the same service without running Kubernetes or maintaining a separate Go or Java control plane.
+
+We check selected xDS behaviors against the upstream Go implementation and test interoperability with live Envoy instances. In [matched Named Delta trials](docs/performance.md#matched-go-and-net-fan-out-results) with 1,000 plaintext loopback streams, a .NET source build after `1.0.0-rc.3` recorded 64% lower median batch p99 latency for endpoint updates and used 39% less server CPU time per update than `go-control-plane`. The .NET process used about twice as much resident memory after the updates and had higher p99 reconnect latency.
+
 ## Status and requirements
 
 All five packages target **.NET 10** (`net10.0`). The library implements a selected v3 root-library surface of Envoy's Go control plane (`envoyproxy/go-control-plane`). See the [compatibility report](docs/compatibility/root-1.0.md) for tested scope and limitations, the [1.0.0-rc.3 release notes](docs/releases/1.0.0-rc.3.md) for package changes, and [GitHub Releases](https://github.com/knightfall/envoy-dotnet-control-plane/releases) for published artifacts.
