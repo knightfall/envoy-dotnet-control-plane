@@ -1,5 +1,5 @@
 {
-  "version": "1.0.0-rc.3",
+  "version": "1.0.0-rc.4",
   "repository": "knightfall/envoy-dotnet-control-plane",
   "packages": [
     "Knightfall.Envoy.ControlPlane.Validation.Annotations",

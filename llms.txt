@@ -7,16 +7,18 @@
 - [README](README.md): Project scope, packages, example and verification overview.
 - [Repository guidance](AGENTS.md): Bootstrap, contribution and verification rules.
 - [Usage and migration](docs/usage.md): Hosting, configuration updates and migration.
+- [Performance and operational tuning](docs/performance.md) covers xDS fan-out, container memory, GC and reconnect bursts.
 - [Root compatibility](docs/compatibility/root-1.0.md): Implemented surface, source pins, evidence and limits.
 - [Public API](docs/public-api.md): API, ownership and lifetime contracts.
 - [Example](examples/Envoy.ControlPlane.Example/README.md): Run the sample management server.
 
 ## Release and validation
 
-- [Release record](docs/releases/root-1.0.md): Package identity and publication evidence.
-- [1.0.0-rc.3 release notes](docs/releases/1.0.0-rc.3.md)
-- [1.0.0-rc.2 release notes](docs/releases/1.0.0-rc.2.md): Improvements since the first release candidate.
-- [1.0.0-rc.1 release notes](docs/releases/1.0.0-rc.1.md): Release scope and known limits.
+- [1.0.0-rc.4 release notes](docs/releases/1.0.0-rc.4.md) cover ADS request limits, fan-out improvements and split-Delta replay.
+- [1.0.0-rc.3 release notes](docs/releases/1.0.0-rc.3.md) cover stream limits, RPC type checks and managed RE2 matching.
+- [1.0.0-rc.2 release notes](docs/releases/1.0.0-rc.2.md) cover Delta resubscription and per-node snapshot publication.
+- [1.0.0-rc.1 release notes](docs/releases/1.0.0-rc.1.md) describe the initial scope and known limits.
+- [Release record](docs/releases/root-1.0.md) documents the first candidate’s package identity and publication evidence.
 - [Publishing](docs/releases/PUBLISHING.md): Protected release and verification process.
 - [T26 validation conformance](docs/plan/T26-VALIDATION-CONFORMANCE.md): Declared validation scope, exceptions and recorded evidence.
 
